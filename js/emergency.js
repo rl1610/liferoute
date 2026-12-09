@@ -24,6 +24,8 @@ LR.emergency = (() => {
       // tap the map to set where the vehicle starts
       map.on('click', (e) => { if (!nav) setStart([e.latlng.lat, e.latlng.lng], 'the point you tapped'); });
       LR.ai.onUpdate(() => { drawCameras(); if (!document.getElementById('cam-panel').hidden) renderCameras(); });
+      LR.vision.onUpdate(() => { if (!document.getElementById('cam-panel').hidden) renderCameras(); });
+      LR.vision.refresh();
       LR.bus.onChange(drawUnits);
       LR.bus.onObstruction(() => { drawObstructions(); if (nav) checkReroute(true); });
     }
@@ -78,6 +80,7 @@ LR.emergency = (() => {
     range.value = String(Math.round(LR.ai.hourNow() * 2) / 2);
     range.addEventListener('input', () => {
       LR.ai.setHour(Number(range.value));
+      LR.vision.refresh();
       if (dest && !nav) planTo(dest);
     });
   }
@@ -98,7 +101,7 @@ LR.emergency = (() => {
       const lv = LR.ai.LEVELS[s.level];
       L.marker([c.lat, c.lng], { icon: divIcon('mk--cam', icon('cctv'), 26) })
         .on('add', (e) => { e.target.getElement().firstChild.style.background = lv.colour; })
-        .bindPopup(`<b>${esc(c.name)}</b><br>${lv.label} · <span class="num">${Math.round(s.speed)} km/h</span><br>Congestion in 30 min: <b class="num">${Math.round(s.prob * 100)}%</b>`)
+        .bindPopup(`<b>${esc(c.name)}</b><br>${lv.label} · <span class="num">${Math.round(s.speed)} km/h</span>${s.seen !== null && s.seen !== undefined ? `<br><span class="num">${s.seen}</span> vehicles in view` : ''}${s.oracle ? `<br>Oracle AI: ${esc(s.oracle.summary)}` : ''}<br>Congestion in 30 min: <b class="num">${Math.round(s.prob * 100)}%</b>`)
         .addTo(layers.cams);
     });
     paint();
@@ -254,7 +257,7 @@ LR.emergency = (() => {
   function startNav() {
     LR.ui.unlockAudio();
     const r = routes[chosen];
-    nav = { route: r, m: 0, total: LR.geo.length(r.line), last: performance.now(), stepIdx: 0, lastCheck: Date.now() };
+    nav = { route: r, m: 0, total: LR.geo.length(r.line), last: performance.now(), stepIdx: 0, lastCheck: Date.now(), lastTraffic: Date.now(), warned: new Set() };
     layers.alt.clearLayers();
     document.getElementById('e-banner').hidden = false;
     LR.ui.speak(`Emergency navigation started. ${fmtMin(r.eta)} minutes to ${dest.name}. Signal priority requested along the route.`);
@@ -275,7 +278,8 @@ LR.emergency = (() => {
         <span class="badge badge--accent">${icon('traffic-cone')}<span class="num" id="e-sig-count">${r.signals.filter((j) => j.done).length}/${r.signals.length}</span> signals cleared</span>
         <span class="badge badge--good">${icon('users')}Nearby drivers alerted</span>
       </div>
-      <button class="button-secondary button-with-icon" id="e-civ">${icon('car')}Open civilian view on my route</button>
+      <button class="button-secondary button-with-icon" id="e-jam">${icon('cctv')}Demo: camera sees a jam ahead</button>
+      <button class="button-secondary button-with-icon" id="e-civ">${icon('map')}Test driver alert in Google Maps</button>
       <div class="button-row">
         <button class="button-secondary button-with-icon" id="e-report2">${icon('triangle-alert')}Report obstruction</button>
         <button class="button-primary button-danger button-with-icon" id="e-end" style="background:#EF4444;color:#fff">${icon('square')}End</button>
@@ -283,11 +287,82 @@ LR.emergency = (() => {
     paint();
     document.getElementById('e-end').onclick = () => stopNav();
     document.getElementById('e-civ').onclick = () => {
-      // open the civilian view with a car about 1.5 km ahead on this route
+      // open Google Maps (with the LifeRoute extension) about 1.5 km ahead on this route
       const p = LR.geo.along(nav.route.line, nav.m + 1500).p;
-      window.open(`${location.pathname}?at=${p[0].toFixed(5)},${p[1].toFixed(5)}#civilian`, '_blank');
+      window.open(`https://www.google.com/maps/@${p[0].toFixed(5)},${p[1].toFixed(5)},16z`, '_blank');
     };
     document.getElementById('e-report2').onclick = () => reportObstruction(L.latLng(me));
+    document.getElementById('e-jam').onclick = demoJamAhead;
+  }
+
+  // ---------- re-routing on camera-detected congestion ----------
+  const CAM_NEAR = 250;          // a camera watches the route if it is within 250 m of it
+  const AHEAD = 12000;           // look this far ahead along the route
+
+  /** Cameras on the route ahead of the vehicle, nearest first. */
+  function camerasAhead() {
+    const idx = LR.geo.distToLine(me, nav.route.line).idx;
+    const rest = nav.route.line.slice(idx);
+    const out = [];
+    LR.data.cameras.forEach((c) => {
+      const hit = LR.geo.distToLine([c.lat, c.lng], rest);
+      if (hit.d > CAM_NEAR) return;
+      const along = LR.geo.length(rest.slice(0, hit.idx + 1));
+      if (along > 80 && along < AHEAD) out.push({ c, along });
+    });
+    return out.sort((a, b) => a.along - b.along);
+  }
+
+  /** If a camera ahead sees heavy traffic, look for a faster way round it. */
+  async function checkTraffic() {
+    if (!nav || nav.checking) return;
+    const jam = camerasAhead().find(({ c }) => LR.ai.camera(c.id).level >= 2 && !nav.warned.has(c.id));
+    if (!jam) return;
+    nav.checking = true;
+    nav.warned.add(jam.c.id);
+    const s = LR.ai.camera(jam.c.id);
+    const lv = LR.ai.LEVELS[s.level].label.toLowerCase();
+    try {
+      const fresh = await LR.routing.plan(me, dest.p, { emergency: true, around: [jam.c.lat, jam.c.lng] });
+      if (!nav) return;
+      const avoids = (r) => LR.geo.distToLine([jam.c.lat, jam.c.lng], r.line).d > CAM_NEAR;
+      const through = fresh.find((r) => !avoids(r));
+      const around = fresh.find((r) => avoids(r) && !r.blocked.length);
+      const remaining = nav.route.eta * Math.max(0, 1 - nav.m / nav.total);
+      const current = through ? through.eta : remaining;
+      if (around && around.eta + 20 < current) {
+        const saved = Math.max(1, Math.round((current - around.eta) / 60));
+        routes = [around, ...fresh.filter((r) => r !== around)]; chosen = 0;
+        drawRoutes();
+        nav.route = around; nav.m = 0; nav.total = LR.geo.length(around.line);
+        layers.alt.clearLayers();
+        LR.ui.speak(`Camera ${jam.c.id.replace('CAM-', '')} shows ${lv} traffic ahead. Re-routing around it, about ${saved} minute${saved === 1 ? '' : 's'} faster than going through the jam.`, true);
+        toast(`${jam.c.id}: ${lv} traffic ahead · re-routed, ${saved} min faster than through the jam`);
+        renderNavSheet();
+      } else {
+        LR.ui.speak(`Camera ${jam.c.id.replace('CAM-', '')} shows ${lv} traffic ahead. Your route is still the fastest. Signal priority stays on.`, true);
+        toast(`${jam.c.id}: ${lv} traffic ahead · current route is still the fastest`);
+      }
+    } catch { /* keep current route */ }
+    finally { if (nav) nav.checking = false; }
+  }
+
+  /** Demo: make the next camera on the route show a traffic jam. */
+  function demoJamAhead() {
+    if (!nav) return;
+    let next = camerasAhead().find((x) => x.along > 1500);
+    if (!next) {
+      // no camera far enough ahead: move the nearest camera onto the road 2.5 km ahead
+      const p = LR.geo.along(nav.route.line, nav.m + 2500).p;
+      const cam = LR.data.cameras.slice().sort((a, b) => LR.geo.dist(p, [a.lat, a.lng]) - LR.geo.dist(p, [b.lat, b.lng]))[0];
+      cam.lat = p[0]; cam.lng = p[1];
+      drawCameras();
+      next = { c: cam };
+    }
+    nav.warned.delete(next.c.id);
+    toast(`${next.c.id} now shows heavy traffic footage · analysing…`);
+    LR.vision.setFootage(next.c.id, 'highway-jam');
+    nav.lastTraffic = 0;
   }
 
   function drive(now) {
@@ -310,6 +385,7 @@ LR.emergency = (() => {
         line: nav.route.line.slice(Math.max(0, a.idx)), dest: dest.name, eta: nav.route.eta * (1 - nav.m / nav.total),
       });
     }
+    if (Date.now() - nav.lastTraffic > 6000) { nav.lastTraffic = Date.now(); checkTraffic(); }
     if (a.done) { arrive(); return; }
     requestAnimationFrame(drive);
   }
@@ -395,21 +471,66 @@ LR.emergency = (() => {
   }
 
   // ---------- cameras panel ----------
+  const drawn = {};   // camera id -> footage key drawn in its canvas
+
   function renderCameras() {
     const h = LR.ai.hourNow();
-    document.getElementById('cam-hour').textContent = `Time: ${String(Math.floor(h)).padStart(2, '0')}:${h % 1 ? '30' : '00'}.`;
-    document.getElementById('cam-list').innerHTML = LR.data.cameras.map((c) => {
-      const s = LR.ai.camera(c.id);
+    const vs = LR.vision.status(), os = LR.vision.oracleStatus();
+    document.getElementById('cam-hour').textContent =
+      `Time ${String(Math.floor(h)).padStart(2, '0')}:${h % 1 ? '30' : '00'} (${LR.vision.isPeak(h) ? 'peak' : 'off-peak'} footage). `
+      + (vs === 'loading' ? 'Loading the vehicle detector…' : vs === 'failed' ? 'The vehicle detector could not load.' : '')
+      + (os === 'working' ? ' Asking Oracle AI…' : os === 'failed' ? ' Oracle AI is unreachable; using the detector only.' : '');
+    const list = document.getElementById('cam-list');
+    if (list.children.length !== LR.data.cameras.length) {
+      const opts = `<option value="auto">Auto (time of day)</option>${Object.entries(LR.vision.LIB).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}<option value="upload">Upload photo or video…</option>`;
+      list.innerHTML = LR.data.cameras.map((c) => `
+        <div class="cam" data-cam="${c.id}">
+          <div><div class="label-lg">${esc(c.name)}</div><div class="cam__meta body-md muted" data-f="meta"></div></div>
+          <div style="text-align:right"><span class="badge" data-f="level"></span><div class="body-md muted num" data-f="prob"></div></div>
+          <div class="prob" title="Probability of congestion in 30 minutes"><span data-f="bar"></span></div>
+          <canvas class="cam__shot" data-f="shot" width="480" height="270" aria-label="Camera footage with detected vehicles"></canvas>
+          <div class="cam__ai body-md" data-f="ai"></div>
+          <div class="cam__tools">
+            <select class="cam__pick body-md" data-f="pick" aria-label="Footage for ${c.id}">${opts}</select>
+            <button class="button-secondary cam__jam" data-f="jam">Simulate jam</button>
+            <input type="file" accept="image/*,video/*" hidden data-f="file">
+          </div>
+        </div>`).join('');
+      list.querySelectorAll('.cam').forEach((el) => {
+        const id = el.dataset.cam;
+        const pick = el.querySelector('[data-f=pick]'), file = el.querySelector('[data-f=file]');
+        pick.addEventListener('change', () => {
+          if (pick.value === 'upload') { file.click(); return; }
+          LR.vision.setFootage(id, pick.value);
+        });
+        file.addEventListener('change', () => {
+          const f = file.files[0];
+          if (!f) { pick.value = 'auto'; return; }
+          LR.vision.setFootage(id, { upload: URL.createObjectURL(f), kind: f.type.startsWith('video') ? 'video' : 'image', name: f.name });
+          toast(`Analysing ${f.name}…`);
+        });
+        el.querySelector('[data-f=jam]').addEventListener('click', () => { pick.value = 'highway-jam'; LR.vision.setFootage(id, 'highway-jam'); });
+      });
+    }
+    LR.data.cameras.forEach((c) => {
+      const el = list.querySelector(`[data-cam="${c.id}"]`);
+      const s = LR.ai.camera(c.id), r = LR.vision.results[c.id];
       const lv = LR.ai.LEVELS[s.level];
       const pc = Math.round(s.prob * 100);
-      const pcol = pc > 70 ? '#EF4444' : pc > 40 ? '#F59E0B' : '#22C55E';
-      return `<div class="cam">
-        <div><div class="label-lg">${esc(c.name)}</div>
-          <div class="cam__meta body-md muted"><span class="mono">${c.id}</span><span class="num">${s.count} veh/min</span><span class="num">${Math.round(s.speed)} km/h</span>${s.obstruction ? '<span style="color:#EF4444">Obstruction detected</span>' : ''}</div></div>
-        <div style="text-align:right"><span class="badge" style="color:${lv.colour}">${lv.label}</span><div class="body-md muted num">${pc}% in 30 min</div></div>
-        <div class="prob" title="Probability of congestion in 30 minutes"><span style="width:${pc}%;background:${pcol}"></span></div>
-      </div>`;
-    }).join('');
+      const f = (k) => el.querySelector(`[data-f=${k}]`);
+      f('meta').innerHTML = `<span class="mono">${c.id}</span>${r ? `<span class="num">${r.count} vehicle${r.count === 1 ? "" : "s"} detected</span>` : `<span class="num">${s.count} veh/min (estimate)</span>`}<span class="num">${Math.round(s.speed)} km/h</span>${s.obstruction ? '<span style="color:#EF4444">Road blocked</span>' : ''}`;
+      f('level').textContent = lv.label; f('level').style.color = lv.colour;
+      f('prob').textContent = `${pc}% in 30 min`;
+      f('bar').style.width = `${pc}%`; f('bar').style.background = pc > 70 ? '#EF4444' : pc > 40 ? '#F59E0B' : '#22C55E';
+      const o = r && r.oracle;
+      f('ai').innerHTML = !r ? '<span class="muted">Analysing footage…</span>'
+        : `<span class="muted">${esc(r.label || '')}</span><br>`
+          + (o ? `<b>Oracle AI:</b> ${esc(o.congestion)}${o.blocked ? `, road blocked (${esc(o.obstruction)})` : ''}. ${esc(o.summary)}`
+               : '<span class="muted">Oracle AI verdict pending…</span>');
+      const pick = f('pick');
+      if (document.activeElement !== pick) pick.value = LR.vision.choice(c.id);
+      if (r && drawn[c.id] !== r.key) { drawn[c.id] = r.key; LR.vision.draw(f('shot'), r); }
+    });
   }
 
   // ---------- place search (OpenStreetMap Nominatim, Mauritius only) ----------

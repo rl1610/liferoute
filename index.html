@@ -34,19 +34,33 @@
           </span>
           <i data-lucide="chevron-right" class="role__chev"></i>
         </button>
-        <button class="card card-interactive role role--civilian" data-go="civilian">
-          <span class="role__icon"><i data-lucide="car"></i></span>
+        <div class="card role role--civilian role--ext">
+          <span class="role__icon"><i data-lucide="puzzle"></i></span>
           <span class="role__text">
-            <span class="title-md">Civilian driver</span>
-            <span class="body-md muted">Spoken alerts when emergency vehicles approach, and a route that keeps the way clear.</span>
+            <span class="title-md">Civilian drivers · no app needed</span>
+            <span class="body-md muted">Add the LifeRoute extension to Google Maps and hear a spoken alert when emergency vehicles approach.</span>
           </span>
-          <i data-lucide="chevron-right" class="role__chev"></i>
-        </button>
+        </div>
+        <div class="ext-actions">
+          <a class="button-primary button-with-icon button-blue" href="liferoute-google-maps-extension.zip" download>
+            <i data-lucide="download"></i>Download extension</a>
+          <button class="button-secondary button-with-icon" id="test-gmaps"><i data-lucide="map"></i>Test it on Google Maps</button>
+        </div>
+        <details class="demo how">
+          <summary class="label-lg">How to add it (Chrome or Edge, 1 minute)</summary>
+          <ol class="body-md">
+            <li>Download the extension and unzip it.</li>
+            <li>Open <span class="mono">chrome://extensions</span> (Edge: <span class="mono">edge://extensions</span>) and turn on <b>Developer mode</b>.</li>
+            <li>Click <b>Load unpacked</b> and choose the unzipped <span class="mono">liferoute-google-maps-extension</span> folder.</li>
+            <li>Keep this LifeRoute tab open (it plays the live emergency vehicles), then press <b>Test it on Google Maps</b>. An ambulance is heading to that spot: the alert appears and is read out.</li>
+          </ol>
+          <p class="body-md muted">No extension at hand? <a href="#civilian" data-go="civilian">Preview the driver alerts in the browser</a>.</p>
+        </details>
       </div>
 
       <div class="alert alert-info">
         <i data-lucide="info"></i>
-        <p class="body-md">Prototype. Road cameras and emergency units are simulated; routes use real Mauritius roads. Tip: open the civilian view in a second tab while an ambulance drives.</p>
+        <p class="body-md">Prototype. Camera footage is real road imagery analysed by AI (vehicle detector + Oracle AI); emergency units are simulated; routes use real Mauritius roads.</p>
       </div>
     </div>
   </section>
@@ -119,11 +133,12 @@
 
     <div class="sheet sheet--panel" id="cam-panel" hidden>
       <div class="sheet__head">
-        <h2 class="title-md">Road cameras · AI congestion forecast</h2>
+        <h2 class="title-md">Road cameras · AI traffic recognition</h2>
         <button class="button-icon" id="cam-close" aria-label="Close"><i data-lucide="x"></i></button>
       </div>
-      <p class="body-md muted">Each camera counts vehicles on the device and sends only numbers, never video. <span id="cam-hour"></span></p>
+      <p class="body-md muted">Two AIs read each camera image: a vehicle detector (COCO-SSD) counts and boxes the vehicles, and Oracle AI (Llama 4 Scout vision on OCI) rates the congestion and spots blocked roads. Heavy traffic on your route triggers a re-route. <span id="cam-hour"></span></p>
       <div class="cam-list" id="cam-list"></div>
+      <p class="body-md muted cam-credits">Footage: Wikimedia Commons photos by <a href="https://commons.wikimedia.org/wiki/File:Highway_traffic_jam,_suburbs_of_Port_Louis_-_panoramio.jpg" target="_blank" rel="noopener">pyraniton</a> (CC BY 3.0) · <a href="https://commons.wikimedia.org/wiki/File:St_Jean_road_Quatre_bones_2019-09-26.jpg" target="_blank" rel="noopener">Z thomas</a> (CC BY-SA 4.0) · <a href="https://commons.wikimedia.org/wiki/File:Candos_vacoas_road_Quatre_bornes_2019-09-26.jpg" target="_blank" rel="noopener">Z thomas</a> (CC BY-SA 4.0) · <a href="https://commons.wikimedia.org/wiki/File:Malaysia_Federal_Highway_Traffic_Jam.jpg" target="_blank" rel="noopener">Countryball mys123</a> (CC BY 4.0) · <a href="https://commons.wikimedia.org/wiki/File:Traffic_Jam_on_the_M62_-_geograph.org.uk_-_7390393.jpg" target="_blank" rel="noopener">Chris Heaton</a> (CC BY-SA 2.0) · <a href="https://commons.wikimedia.org/wiki/File:Light_traffic_on_the_M50_-_looking_NE_-_geograph.org.uk_-_912549.jpg" target="_blank" rel="noopener">Pauline Eccles</a> (CC BY-SA 2.0) · <a href="https://commons.wikimedia.org/wiki/File:Half-empty_motorway_-_geograph.org.uk_-_1140736.jpg" target="_blank" rel="noopener">Stephen Craven</a> (CC BY-SA 2.0).</p>
       <label class="demo-hour">
         <span class="label-sm">Demo: time of day</span>
         <input type="range" id="hour-range" min="0" max="23.5" step="0.5">
@@ -169,6 +184,7 @@
   <script src="js/data.js"></script>
   <script src="js/geo.js"></script>
   <script src="js/ai.js"></script>
+  <script src="js/vision.js"></script>
   <script src="js/routing.js"></script>
   <script src="js/auth.js"></script>
   <script src="js/bus.js"></script>

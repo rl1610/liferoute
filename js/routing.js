@@ -61,7 +61,9 @@ LR.routing = (() => {
       const { factor, level } = LR.ai.factorAt(line[i]);
       if (level !== null) levels[level] += base;
       normal += base * factor;
-      eta += emergency ? base * (1 + (factor - 1) * (1 - PRIORITY_RELIEF)) : base * factor;
+      // signal priority and drivers moving aside help less when traffic is at a standstill
+      const relief = level === 3 ? PRIORITY_RELIEF * 0.4 : PRIORITY_RELIEF;
+      eta += emergency ? base * (1 + (factor - 1) * (1 - relief)) : base * factor;
     }
     const blocked = LR.data.obstructions.filter((o) => LR.geo.distToLine([o.lat, o.lng], line).d < BLOCK_M);
     return {
@@ -86,6 +88,15 @@ LR.routing = (() => {
       const off = Math.max(0.01, LR.geo.dist(from, to) / 111000 / 4);
       const vias = [[mid[0] + off, mid[1] - off], [mid[0] - off, mid[1] + off]];
       for (const v of vias) {
+        try { routes = routes.concat(await fetchRoutes(from, to, [v])); } catch { /* ignore */ }
+      }
+    }
+    // opts.around: a congested point to bypass; try detours on both sides of it
+    if (opts.around) {
+      const b = (LR.geo.bearing(from, to) * Math.PI) / 180;
+      const side = [Math.cos(b + Math.PI / 2), Math.sin(b + Math.PI / 2)];   // perpendicular (north, east)
+      for (const k of [0.018, -0.018, 0.03, -0.03]) {
+        const v = [opts.around[0] + side[0] * k, opts.around[1] + side[1] * k];
         try { routes = routes.concat(await fetchRoutes(from, to, [v])); } catch { /* ignore */ }
       }
     }

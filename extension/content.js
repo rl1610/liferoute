@@ -104,12 +104,18 @@
     lastSpoken = { n: 0, level: 0, ts: 0 };
   }
 
+  /** Speak through the extension (chrome.tts): no click on the page needed. */
   function speak(text) {
-    if (!('speechSynthesis' in window)) return;
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'en-GB';
-    speechSynthesis.speak(u);
+    try {
+      chrome.runtime.sendMessage({ type: 'speak', text });
+    } catch {
+      // extension was reloaded: fall back to the page voice
+      if (!('speechSynthesis' in window)) return;
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'en-GB';
+      speechSynthesis.speak(u);
+    }
   }
 
   // ---------- live check every second ----------

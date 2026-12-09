@@ -1,15 +1,13 @@
 /*
- * Road-camera AI (simulated for the prototype).
+ * Road-camera congestion model.
  *
- * In the real system each camera runs an edge model (vehicle detection and
- * tracking, e.g. a YOLO-class detector on an NVIDIA Jetson / Coral device) and
- * sends only counts and speeds, never video, to the LifeRoute server. A
- * forecasting model (gradient boosting / LSTM trained on historical counts)
- * turns these into the probability that the road becomes congested soon.
- *
- * Here the feed is simulated from a realistic daily traffic profile, and the
- * forecast uses a small logistic model with the same inputs, so the rest of
- * the app (routing, alerts) works exactly as it would with real cameras.
+ * Each camera's congestion comes from its footage (see vision.js):
+ *   - COCO-SSD in the browser counts the vehicles and how much road they cover;
+ *   - Oracle AI (OCI Generative AI, Llama 4 Scout vision) rates the scene
+ *     free / moderate / heavy / severe and spots blocked roads.
+ * Both are combined into an occupancy value (0..1). Until the footage has been
+ * analysed, a daily traffic profile is used. A small logistic model then
+ * forecasts the probability of congestion in the next 30 minutes.
  */
 window.LR = window.LR || {};
 
@@ -18,11 +16,30 @@ LR.ai = (() => {
     { key: 'free', label: 'Free-flowing', colour: '#22C55E', factor: 1.0 },
     { key: 'moderate', label: 'Moderate', colour: '#EAB308', factor: 1.35 },
     { key: 'heavy', label: 'Heavy', colour: '#F59E0B', factor: 1.8 },
-    { key: 'severe', label: 'Severe', colour: '#EF4444', factor: 2.6 },
+    { key: 'severe', label: 'Severe', colour: '#EF4444', factor: 4.0 },
   ];
 
   let hourOverride = null;
   const state = {};
+  const vision = {};   // camera id -> { occ, count, blocked, oracle }
+  const ORACLE_OCC = { free: 0.2, moderate: 0.5, heavy: 0.72, severe: 0.92 };
+
+  /** Combine the detector and Oracle AI into one occupancy value. */
+  function visionOcc(r) {
+    const det = r.score;
+    const o = r.oracle && ORACLE_OCC[r.oracle.congestion];
+    if (o === undefined || o === null) return det;
+    return Math.min(0.98, 0.45 * det + 0.55 * o);
+  }
+
+  /** Called by vision.js when a camera's footage has been analysed. */
+  function setVision(id, r) {
+    if (!r) { delete vision[id]; return; }
+    vision[id] = { occ: visionOcc(r), count: r.count, blocked: !!(r.oracle && r.oracle.blocked), oracle: r.oracle || null };
+    const s = state[id];
+    if (s) s.occ = s.prev = vision[id].occ;   // jump straight to what the camera sees
+    tick();
+  }
 
   /** Mauritius local time (UTC+4) as a decimal hour. */
   function hourNow() {
@@ -45,9 +62,14 @@ LR.ai = (() => {
       const s = state[c.id] || (state[c.id] = { occ: c.base * demand(h), prev: c.base * demand(h), noise: 0 });
       s.prev = s.occ;
       s.noise = s.noise * 0.85 + (Math.random() - 0.5) * 0.06;
-      // occupancy: share of the road in use (from vehicle detections)
-      const target = Math.min(0.98, c.base * demand(h) + s.noise);
-      s.occ = s.occ + (target - s.occ) * 0.35;
+      // occupancy: share of the road in use (from the camera footage when analysed)
+      const v = vision[c.id];
+      const target = v ? Math.max(0, Math.min(0.98, v.occ + s.noise * 0.3))
+                       : Math.min(0.98, c.base * demand(h) + s.noise);
+      s.occ = s.occ + (target - s.occ) * (v ? 0.6 : 0.35);
+      s.fromCamera = !!v;
+      s.seen = v ? v.count : null;
+      s.oracle = v ? v.oracle : null;
       const trend = s.occ - s.prev;
       // free-flow speed 60 km/h, falls as occupancy rises (Greenshields-style)
       s.speed = Math.max(4, 60 * (1 - s.occ ** 1.6));
@@ -57,7 +79,7 @@ LR.ai = (() => {
       s.prob = sigmoid(-4.2 + 7.5 * s.occ + 35 * trend + 6 * nextPeak);
       s.level = s.occ < 0.4 ? 0 : s.occ < 0.6 ? 1 : s.occ < 0.78 ? 2 : 3;
       // the obstruction detector flags stopped vehicles blocking lanes
-      s.obstruction = LR.data.obstructions.some((o) => o.source && o.source.startsWith(c.id));
+      s.obstruction = (v && v.blocked) || LR.data.obstructions.some((o) => o.source && o.source.startsWith(c.id));
     });
     listeners.forEach((fn) => fn());
   }
@@ -84,5 +106,5 @@ LR.ai = (() => {
   tick();
   setInterval(tick, 5000);
 
-  return { LEVELS, tick, onUpdate, camera, factorAt, setHour, hourNow };
+  return { LEVELS, tick, onUpdate, camera, factorAt, setHour, hourNow, setVision, demand };
 })();

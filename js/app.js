@@ -121,6 +121,19 @@ LR.app = (() => {
     err.hidden = false;
   }
 
+  /** Open Google Maps about 1.5 km ahead of a live ambulance, so the extension alerts. */
+  function openGoogleMapsAhead() {
+    const units = [...LR.bus.vehicles.values()].filter((v) => v.line && v.kind !== 'police');
+    if (!units.length) { LR.ui.toast('The emergency units are still starting. Try again in a few seconds.'); return; }
+    const v = units[0];
+    const i = LR.geo.distToLine(v.p, v.line).idx;
+    let m = 0;
+    for (let k = 0; k < i; k++) m += LR.geo.dist(v.line[k], v.line[k + 1]);
+    const p = LR.geo.along(v.line, m + 1500).p;
+    window.open(`https://www.google.com/maps/@${p[0].toFixed(5)},${p[1].toFixed(5)},16z`, '_blank');
+  }
+  document.getElementById('test-gmaps').addEventListener('click', openGoogleMapsAhead);
+
   // the simulated emergency units run from the start (the demo crew drives AMB-0147)
   LR.bus.startSimulation('AMB-0147');
 
