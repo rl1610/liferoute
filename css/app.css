@@ -290,3 +290,7 @@ svg.lucide { width: 20px; height: 20px; flex: none; }
 .cam__jam { flex: none; min-height: 48px; padding: 0 14px; }
 .cam-credits { margin-top: 8px; }
 .cam-credits a { color: inherit; }
+
+/* live connection line (driver view) */
+.live-line { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: var(--r-md); background: var(--s); }
+.live-line svg { flex: none; width: 20px; height: 20px; color: var(--primary); margin-top: 1px; }

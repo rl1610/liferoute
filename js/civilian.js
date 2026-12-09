@@ -16,6 +16,8 @@ LR.civilian = (() => {
   let sound = true, voiceReady = false, lastSpoken = { count: 0, level: 0, ts: 0 };
   let startName = 'Pailles (near the M1)';
   let started = false;
+  let gpsStop = null, gpsMode = false;
+  const testLink = new URLSearchParams(location.search).get('test') === 'path';
   const sheet = () => document.getElementById('c-sheet');
 
   function open() {
@@ -31,7 +33,10 @@ LR.civilian = (() => {
         toast(sound ? 'Voice alerts on' : 'Voice alerts off');
       });
       LR.bus.onObstruction(drawObstructions);
+      LR.bus.onChange(updateLive);
+      LR.bus.onStatus(updateLive);
       setInterval(checkEmergency, 1000);
+      map.on('dragstart', () => { follow = false; });
     }
     me = me || [-20.1950, 57.4935];   // default: Pailles, near the M1 into Port Louis
     // opened from the emergency view: start on the ambulance's route
@@ -44,7 +49,7 @@ LR.civilian = (() => {
     drawMe(); drawObstructions();
     map.setView(me, 13);
     if (!route) showPick();
-    if (!voiceReady) LR.ui.toast('Tap "Turn on voice alerts" to hear the alerts');
+    if (!voiceReady) LR.ui.toast(testLink ? 'Tap "Start the test" to join' : 'Tap "Turn on voice alerts" to hear the alerts');
     setTimeout(() => map.invalidateSize(), 50);
   }
 
@@ -69,12 +74,14 @@ LR.civilian = (() => {
     sheet().innerHTML = `
       <div class="search">
         ${voiceBlock()}
-        <div class="label-sm muted">Your car is at: ${esc(startName)} · tap the map to move it</div>
+        <div class="live-line body-md" id="c-live">${liveText()}</div>
+        <div class="label-sm muted">Your car is at: ${esc(startName)}${gpsMode ? ' (following your GPS)' : ' · tap the map to move it'}</div>
         <div class="chips">
           <button class="chip" id="c-gps">${icon('locate-fixed')}My GPS location</button>
           ${LR.data.starts.map((st) => `<button class="chip" data-start="${st.id}">${icon('map-pin')}${esc(st.name)}</button>`).join('')}
         </div>
         <button class="button-secondary button-with-icon" id="c-path">${icon('siren')}Test: put me in an ambulance's path</button>
+        ${gpsMode ? '' : `<button class="button-secondary button-with-icon" id="c-gps2">${icon('locate-fixed')}Drive for real: follow my GPS</button>`}
         <h2 class="title-md">Where are you going?</h2>
         <label class="input-field-icon">${icon('search')}<input id="c-q" placeholder="Search a place in Mauritius" autocomplete="off"></label>
         <div class="chips">${LR.data.places.map((d) => `<button class="chip" data-dest="${d.id}">${icon('map-pin')}${esc(d.name)}</button>`).join('')}</div>
@@ -94,7 +101,7 @@ LR.civilian = (() => {
   // ---------- voice ----------
   function voiceBlock() {
     return voiceReady ? '' : `
-      <button class="button-primary button-with-icon" id="c-voice">${icon('volume-2')}Turn on voice alerts</button>`;
+      <button class="button-primary button-with-icon" id="c-voice">${icon('volume-2')}${testLink ? 'Start the test (voice alerts on)' : 'Turn on voice alerts'}</button>`;
   }
   function enableVoice() {
     voiceReady = true;
@@ -103,42 +110,107 @@ LR.civilian = (() => {
     LR.ui.speak('Voice alerts are on. LifeRoute will tell you when emergency vehicles approach.');
     const btn = document.getElementById('c-voice');
     if (btn) btn.remove();
+    LR.ui.keepAwake(true);
+    if (testLink && !gpsMode && !nav) setTimeout(intoPath, 300);
+  }
+
+  /** Centre the map on the car in the part of the screen above the bottom sheet. */
+  function showAboveSheet(zoom) {
+    map.setView(me, zoom, { animate: false });
+    const h = sheet().offsetHeight || 0;
+    map.panBy([0, Math.min(h / 2, map.getSize().y / 3)], { animate: false });
+  }
+
+  // ---------- live connection ----------
+  function liveText() {
+    const on = LR.bus.online();
+    const n = LR.bus.liveCount();
+    if (on === false) return `${icon('wifi-off')}<span>Live alerts offline. Check the internet connection.</span>`;
+    if (on === null) return `${icon('radio-tower')}<span>Connecting to live alerts…</span>`;
+    return `${icon('radio-tower')}<span><b>Live alerts on.</b> ${n ? `${n} emergency vehicle${n === 1 ? '' : 's'} on duty now.` : 'No emergency vehicle on duty right now.'}</span>`;
+  }
+  let liveKey = '';
+  function updateLive() {
+    const el = document.getElementById('c-live');
+    const key = `${LR.bus.online()}:${LR.bus.liveCount()}`;
+    if (!el || key === liveKey) return;
+    liveKey = key;
+    el.innerHTML = liveText();
+    paint();
+  }
+
+  // ---------- live GPS ----------
+  let follow = true;
+  function useGps() {
+    if (gpsStop) gpsStop();
+    toast('Finding your GPS position…');
+    let first = true;
+    gpsStop = LR.ui.watchGps((p, heading) => {
+      if (first) { first = false; gpsMode = true; follow = true; setStart(p, 'My GPS location', true); return; }
+      me = p;
+      drawMe();
+      if (follow) map.panTo(me, { animate: false });
+      if (nav && nav.gps) {
+        const hit = LR.geo.distToLine(me, route.line);
+        if (hit.d <= 70) nav.m = nav.cum[hit.idx] + LR.geo.dist(route.line[hit.idx], me);   // progress only while on the route
+        nav.heading = heading ?? LR.geo.bearing(me, LR.geo.along(route.line, nav.m + 20).p);
+        nav.off = hit.d > 70 ? (nav.off || 0) + 1 : 0;
+        if (nav.off >= 3 && Date.now() - (nav.lastReplan || 0) > 15000) { nav.lastReplan = Date.now(); replanFromHere(); }
+      }
+    }, (msg) => { if (first) toast(msg); });
+  }
+  function stopGps() { if (gpsStop) gpsStop(); gpsStop = null; gpsMode = false; }
+
+  async function replanFromHere() {
+    try {
+      const list = await LR.routing.plan(me, dest.p, {});
+      if (!nav || !list.length) return;
+      route = list[0];
+      setNavRoute();
+      drawRoute();
+      if (voiceReady && sound) LR.ui.speak('Recalculating.');
+    } catch { /* keep route */ }
+  }
+
+  function setNavRoute() {
+    nav.cum = [0];
+    for (let i = 1; i < route.line.length; i++) nav.cum.push(nav.cum[i - 1] + LR.geo.dist(route.line[i - 1], route.line[i]));
+    nav.total = nav.cum[nav.cum.length - 1];
+    nav.m = 0;
   }
 
   // ---------- where the car is ----------
-  function setStart(p, name) {
+  function setStart(p, name, fromGps) {
     if (nav) return;
+    if (!fromGps) stopGps();
     me = p;
     startName = name;
     drawMe();
-    map.setView(me, 15);
+    showAboveSheet(15);
     if (dest) planTo(dest); else showPick();
   }
 
   /** Demo: place the car about 1.5 km ahead of an emergency vehicle on its route. */
   function intoPath() {
-    const units = [...LR.bus.vehicles.values()].filter((v) => v.line && v.kind !== 'police');
+    const units = [...LR.bus.vehicles.values()].filter((v) => v.line && v.line.length > 1 && v.kind !== 'police');
     if (!units.length) { toast('Emergency units are still starting. Try again in a few seconds.'); return; }
-    const v = units.sort((a, b) => LR.geo.dist(me, a.p) - LR.geo.dist(me, b.p))[0];
+    // real (live) emergency vehicles first, then the simulated ones
+    const v = units.sort((a, b) => (b.remote ? 1 : 0) - (a.remote ? 1 : 0) || LR.geo.dist(me, a.p) - LR.geo.dist(me, b.p))[0];
     const i = LR.geo.distToLine(v.p, v.line).idx;
     let m = 0;
     for (let k = 0; k < i; k++) m += LR.geo.dist(v.line[k], v.line[k + 1]);
     if (!voiceReady) enableVoice();
-    setStart(LR.geo.along(v.line, m + 1500).p, 'in the path of an emergency vehicle');
-    toast('An emergency vehicle is heading your way. The alert will come in a few seconds.');
+    const total = LR.geo.length(v.line);
+    setStart(LR.geo.along(v.line, Math.min(m + 1500, Math.max(m + 300, total - 50))).p, v.remote ? 'in the path of a live emergency vehicle' : 'in the path of a simulated emergency vehicle');
+    toast(v.remote ? 'A live emergency vehicle is heading your way. The alert will come in a few seconds.' : 'A simulated emergency vehicle is heading your way. The alert will come in a few seconds.');
   }
 
   function wirePick() {
     document.getElementById('c-voice')?.addEventListener('click', enableVoice);
     document.getElementById('c-path').onclick = intoPath;
-    document.getElementById('c-gps').onclick = () => {
-      if (!navigator.geolocation) return toast('GPS is not available on this device');
-      navigator.geolocation.getCurrentPosition((pos) => {
-        const p = [pos.coords.latitude, pos.coords.longitude];
-        if (p[0] < -19.9 && p[0] > -20.6 && p[1] > 57.25 && p[1] < 57.85) setStart(p, 'My GPS location');
-        else toast('Your GPS position is outside Mauritius. Pick a place or tap the map.');
-      }, () => toast('Location permission was not given. Pick a place or tap the map.'), { timeout: 8000 });
-    };
+    document.getElementById('c-gps').onclick = useGps;
+    const g2 = document.getElementById('c-gps2');
+    if (g2) g2.onclick = () => { if (!voiceReady) enableVoice(); useGps(); };
     sheet().querySelectorAll('[data-start]').forEach((b) => b.addEventListener('click', () => {
       const st = LR.data.starts.find((x) => x.id === b.dataset.start);
       setStart([st.lat, st.lng], st.name);
@@ -299,7 +371,7 @@ LR.civilian = (() => {
     if (btn) btn.onclick = () => {
       route = alt; alt = null; rerouteFor = '';
       drawRoute(); showRoute();
-      if (nav) { nav.total = LR.geo.length(route.line); nav.m = 0; renderNavSheet(); }
+      if (nav) { setNavRoute(); renderNavSheet(); }
       LR.ui.speak('Alternative route accepted. Thank you for keeping the way clear.');
     };
   }
@@ -308,7 +380,10 @@ LR.civilian = (() => {
   function startNav() {
     if (nav || !route) return;
     LR.ui.unlockAudio();
-    nav = { m: 0, total: LR.geo.length(route.line), last: performance.now(), heading: 0, lastSheet: 0 };
+    nav = { m: 0, last: performance.now(), heading: 0, lastSheet: 0, gps: gpsMode };
+    setNavRoute();
+    follow = true;
+    LR.ui.keepAwake(true);
     document.getElementById('s-civilian').classList.add('navigating');
     document.getElementById('c-banner').hidden = false;
     map.setView(me, 16);
@@ -371,16 +446,19 @@ LR.civilian = (() => {
     nav.last = now;
     // slow down when an emergency vehicle is very close (giving way)
     const close = approaching.some((a) => a.d < CRITICAL_M);
-    nav.m += (close ? 4 : 13) * 2 * dt;
+    if (!nav.gps) {
+      nav.m += (close ? 4 : 13) * 2 * dt;
+      const a0 = LR.geo.along(route.line, nav.m);
+      const b0 = LR.geo.along(route.line, nav.m + 20);
+      me = a0.p;
+      nav.heading = LR.geo.bearing(a0.p, b0.p);
+      drawMe();
+      if (follow) map.panTo(me, { animate: false });
+    }
     const a = LR.geo.along(route.line, nav.m);
-    const b = LR.geo.along(route.line, nav.m + 20);
-    me = a.p;
-    nav.heading = LR.geo.bearing(a.p, b.p);
-    drawMe();
-    map.panTo(me, { animate: false });
     updateBanner();
     if (now - nav.lastSheet > 1000) { nav.lastSheet = now; updateNavSheet(); }
-    if (a.done) {
+    if (nav.gps ? LR.geo.dist(me, dest.p) < 40 : a.done) {
       toast(`Arrived at ${dest.name}`);
       if (voiceReady && sound) LR.ui.speak(`You have arrived at ${dest.name}.`);
       stopNav();

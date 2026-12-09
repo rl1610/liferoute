@@ -98,5 +98,35 @@ LR.ui = (() => {
     return 'arrow-up';
   }
 
-  return { icon, paint, fmtMin, fmtDist, esc, map, divIcon, kindIcon, toast, speak, chime, unlockAudio, congestionBar, stepText, stepIcon };
+  // ---------- keep the phone screen on while driving ----------
+  let wakeLock = null, wantAwake = false;
+  async function keepAwake(on) {
+    wantAwake = on;
+    try {
+      if (on && !wakeLock && 'wakeLock' in navigator) {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock.addEventListener('release', () => { wakeLock = null; });
+      }
+      if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+    } catch { /* not allowed right now */ }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && wantAwake) keepAwake(true); });
+
+  // ---------- live GPS ----------
+  const inMauritius = (p) => p[0] < -19.9 && p[0] > -20.6 && p[1] > 57.25 && p[1] < 57.85;
+
+  /** Follow the phone's GPS. onFix([lat,lng], heading|null, accuracy); returns a stop function. */
+  function watchGps(onFix, onError) {
+    if (!navigator.geolocation) { onError?.('GPS is not available on this device.'); return () => {}; }
+    const id = navigator.geolocation.watchPosition((pos) => {
+      const p = [pos.coords.latitude, pos.coords.longitude];
+      if (!inMauritius(p)) { onError?.('Your GPS position is outside Mauritius. Pick a place or tap the map.'); return; }
+      onFix(p, Number.isFinite(pos.coords.heading) ? pos.coords.heading : null, pos.coords.accuracy);
+    }, (e) => onError?.(e.code === 1
+      ? 'Location permission was not given. Allow location for this site in the browser settings, or pick a place.'
+      : 'Waiting for GPS… go outside or near a window.'), { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 });
+    return () => navigator.geolocation.clearWatch(id);
+  }
+
+  return { icon, paint, fmtMin, fmtDist, esc, map, divIcon, kindIcon, toast, speak, chime, unlockAudio, congestionBar, stepText, stepIcon, keepAwake, watchGps, inMauritius };
 })();

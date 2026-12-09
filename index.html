@@ -34,33 +34,28 @@
           </span>
           <i data-lucide="chevron-right" class="role__chev"></i>
         </button>
-        <div class="card role role--civilian role--ext">
-          <span class="role__icon"><i data-lucide="puzzle"></i></span>
+        <button class="card card-interactive role role--civilian" data-go="civilian">
+          <span class="role__icon"><i data-lucide="car"></i></span>
           <span class="role__text">
-            <span class="title-md">Civilian drivers · no app needed</span>
-            <span class="body-md muted">Add the LifeRoute extension to Google Maps and hear a spoken alert when emergency vehicles approach.</span>
+            <span class="title-md">Civilian driver</span>
+            <span class="body-md muted">Nothing to install. Spoken alerts when emergency vehicles approach, and a route that keeps the way clear.</span>
           </span>
-        </div>
-        <div class="ext-actions">
-          <a class="button-primary button-with-icon button-blue" href="liferoute-google-maps-extension.zip" download>
-            <i data-lucide="download"></i>Download extension</a>
-          <button class="button-secondary button-with-icon" id="test-gmaps"><i data-lucide="map"></i>Test it on Google Maps</button>
-        </div>
+          <i data-lucide="chevron-right" class="role__chev"></i>
+        </button>
         <details class="demo how">
-          <summary class="label-lg">How to add it (Chrome or Edge, 1 minute)</summary>
+          <summary class="label-lg">Test it with two phones</summary>
           <ol class="body-md">
-            <li>Download the extension and unzip it.</li>
-            <li>Open <span class="mono">chrome://extensions</span> (Edge: <span class="mono">edge://extensions</span>) and turn on <b>Developer mode</b>.</li>
-            <li>Click <b>Load unpacked</b> and choose the unzipped <span class="mono">liferoute-google-maps-extension</span> folder.</li>
-            <li>Keep this LifeRoute tab open (it plays the live emergency vehicles), then press <b>Test it on Google Maps</b>. An ambulance is heading to that spot: the alert appears and is read out.</li>
+            <li>Phone 1: <b>Emergency services</b> → Sign in → pick a hospital → <b>Start Emergency Navigation</b>.</li>
+            <li>Phone 1: tap <b>Send a driver a test link</b> and send it to a friend.</li>
+            <li>Phone 2 (friend): open the link and tap <b>Start the test</b>. She is placed on the ambulance's route and hears the alert as it approaches.</li>
+            <li>On the road: both choose <b>My GPS location</b>; the ambulance shares its real position and every driver on its route ahead is warned.</li>
           </ol>
-          <p class="body-md muted">No extension at hand? <a href="#civilian" data-go="civilian">Preview the driver alerts in the browser</a>.</p>
         </details>
       </div>
 
       <div class="alert alert-info">
         <i data-lucide="info"></i>
-        <p class="body-md">Prototype. Camera footage is real road imagery analysed by AI (vehicle detector + Oracle AI); emergency units are simulated; routes use real Mauritius roads.</p>
+        <p class="body-md">Prototype. Live positions go through the LifeRoute service on Oracle Cloud; camera footage is real road imagery analysed by AI; a few extra emergency units are simulated (marked as such); routes use real Mauritius roads.</p>
       </div>
     </div>
   </section>

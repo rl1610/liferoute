@@ -1,14 +1,13 @@
 /*
- * Emergency driver sign-in (prototype).
+ * Emergency driver sign-in.
  *
- * Two factors: the vehicle's signed QR code (something the crew has) and the
- * driver's PIN (something they know). PINs are only compared as SHA-256 hashes;
- * repeated wrong PINs lock sign-in; sessions expire after one shift.
- *
- * Production design (see docs): QR codes signed with the dispatch centre's
- * private key (ECDSA) and verified with its public key, PIN checked on the
- * server, short-lived tokens over TLS, and the device bound to the vehicle.
- * The prototype signs QR codes with a demo secret so it runs without a server.
+ * The vehicle ID and PIN are checked by the LifeRoute live service (Oracle
+ * database, PIN stored only as a salted SHA-256 hash, 5 wrong PINs lock the
+ * vehicle for a minute). It returns a random token valid for one 8-hour shift;
+ * only signed-in crews can share positions and see police units and routes.
+ * The vehicle QR code fills in the vehicle ID (signed with a demo secret).
+ * If the live service cannot be reached, a local check lets the demo run
+ * without sharing positions.
  */
 window.LR = window.LR || {};
 
@@ -42,6 +41,22 @@ LR.auth = (() => {
   }
 
   async function signIn(id, pin, viaQr) {
+    id = String(id).trim().toUpperCase();
+    try {
+      const res = await fetch(`${LR.bus.API}/signin`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, pin: String(pin) }),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) throw Object.assign(new Error(out.error || 'Sign-in failed.'), { fromServer: true });
+      const vehicle = LR.data.fleet.find((v) => v.id === out.id);
+      const session = { id: out.id, service: out.service, kind: out.kind, token: out.token, viaQr: !!viaQr,
+        exp: Date.now() + (out.hours || 8) * 3600 * 1000, start: vehicle?.start };
+      sessionStorage.setItem('lr-session', JSON.stringify(session));
+      return session;
+    } catch (e) {
+      if (e.fromServer) throw e;
+      LR.ui.toast('Live service unreachable: signed in on this device only (position not shared).');
+    }
     if (Date.now() < lockedUntil) {
       throw new Error(`Too many wrong PINs. Try again in ${Math.ceil((lockedUntil - Date.now()) / 1000)} s.`);
     }

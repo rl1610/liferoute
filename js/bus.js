@@ -1,11 +1,12 @@
 /*
- * Live vehicle feed (prototype).
+ * Live vehicle feed.
  *
- * In production, vehicles send GPS fixes to the LifeRoute server over an
- * encrypted connection and the server pushes updates to apps (WebSocket/MQTT).
- * Here a BroadcastChannel plays the part of the server, so two browser windows
- * on one computer (one emergency, one civilian) see each other live, and a few
- * simulated emergency units drive around Mauritius on real roads.
+ * Emergency vehicles send their position and the next few km of their route
+ * to the LifeRoute live service (Oracle Autonomous Database + ORDS, see
+ * oracle/liferoute_live.sql) every 2 seconds; every phone polls the live list,
+ * so an ambulance on one phone warns drivers on other phones.
+ * A BroadcastChannel also links tabs on the same device, and a few simulated
+ * emergency units drive around Mauritius on real roads for the demo.
  */
 window.LR = window.LR || {};
 
@@ -18,17 +19,97 @@ LR.bus = (() => {
   function emit() { listeners.forEach((fn) => fn(vehicles)); }
   function onChange(fn) { listeners.push(fn); }
 
+  const API = 'https://ga0fb18922eafd0-spytrashdb.adb.uk-london-1.oraclecloudapps.com/ords/admin/liferoute';
+  let online = null;            // null = not checked yet, true / false
+  let lastLineKey = '', lastSent = 0;
+  const token = () => LR.auth.session()?.token || null;
+
+  async function post(path, body, keepalive) {
+    const res = await fetch(`${API}/${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: !!keepalive,
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(out.error || `Live service error ${res.status}`), { status: res.status });
+    return out;
+  }
+
+  /** Share my own position with every phone through the live service. */
+  async function send(v) {
+    const t = token();
+    if (!t || Date.now() - lastSent < 1500) return;
+    lastSent = Date.now();
+    const body = { token: t, p: v.p.map((x) => Math.round(x * 1e6) / 1e6), heading: Math.round(v.heading || 0), ahead: routeAhead(v, 4000), dest: v.dest, eta: Math.round(v.eta || 0) };
+    const key = v.line ? `${v.line.length}:${v.line[0]}:${v.line[v.line.length - 1]}` : '';
+    if (v.line && (key !== lastLineKey || Math.random() < 0.05)) body.line = simplify(v.line);
+    try {
+      await post('position', body);
+      if (body.line) lastLineKey = key;
+      setOnline(true);
+    } catch (e) {
+      if (e.status === 401) LR.ui.toast('Your session expired. Sign in again to share your position.');
+      setOnline(false);
+    }
+  }
+
   function publish(v) {
     vehicles.set(v.id, { ...v, ts: Date.now() });
     channel?.postMessage({ type: 'vehicle', v: { ...v, ts: Date.now() } });
     emit();
+    if (v.id === LR.auth.session()?.id) send(v);
   }
 
   function remove(id) {
     vehicles.delete(id);
     channel?.postMessage({ type: 'remove', id });
     emit();
+    const t = token();
+    if (t && id === LR.auth.session()?.id) { lastLineKey = ''; post('stop', { token: t }, true).catch(() => {}); }
   }
+
+  /** Keep at most ~600 points of a route (enough to draw it). */
+  function simplify(line) {
+    const step = Math.max(1, Math.ceil(line.length / 600));
+    const out = line.filter((_, i) => i % step === 0);
+    if (out[out.length - 1] !== line[line.length - 1]) out.push(line[line.length - 1]);
+    return out.map(([a, b]) => [Math.round(a * 1e5) / 1e5, Math.round(b * 1e5) / 1e5]);
+  }
+
+  // ---------- poll the live service ----------
+  const statusListeners = [];
+  function setOnline(x) { if (online !== x) { online = x; statusListeners.forEach((fn) => fn(x)); } }
+  function onStatus(fn) { statusListeners.push(fn); }
+  let liveCount = 0;
+
+  async function poll() {
+    try {
+      const t = token();
+      const res = await fetch(`${API}/live${t ? `?token=${encodeURIComponent(t)}` : ''}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error(String(res.status));
+      const data = await res.json();
+      const me = LR.auth.session()?.id;
+      const seen = new Set();
+      (data.vehicles || []).forEach((r) => {
+        if (r.id === me) return;
+        // the same vehicle may already be known from another tab on this device
+        const local = [...vehicles.values()].find((v) => !v.remote && v.kind === r.kind && LR.geo.dist(v.p, r.p) < 40);
+        if (local && !r.line) return;
+        const id = `live:${r.id}`;
+        seen.add(id);
+        vehicles.set(id, {
+          id, label: r.id, kind: r.kind, service: r.service || '', p: r.p, heading: r.heading,
+          line: r.line || r.ahead, ahead: r.ahead, dest: r.dest, eta: r.eta, ts: Date.now(), remote: true,
+        });
+      });
+      vehicles.forEach((v, id) => { if (v.remote && !seen.has(id)) vehicles.delete(id); });
+      liveCount = seen.size;
+      (data.obstructions || []).forEach((o) => addObstruction(o));
+      setOnline(true);
+      emit();
+    } catch { setOnline(false); }
+  }
+  poll();
+  setInterval(() => { if (!document.hidden) poll(); }, 2000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
 
   if (channel) {
     channel.onmessage = (e) => {
@@ -96,30 +177,18 @@ LR.bus = (() => {
 
   function setSpeed(x) { speedScale = x; }
 
-  /**
-   * Feed for the Google Maps extension (prototype). The extension reads this
-   * from the LifeRoute tab and passes it to Google Maps tabs. Only what drivers
-   * need is shared: vehicle kind, position and the next ~3 km of its route.
-   * In production this comes from the LifeRoute alert service instead.
-   */
-  function routeAhead(v) {
-    if (!v.line || v.line.length < 2) return [];
+  /** The next `max` metres of a vehicle's route, starting at the vehicle. */
+  function routeAhead(v, max = 3000) {
+    if (!v.line || v.line.length < 2) return [v.p];
     const i = LR.geo.distToLine(v.p, v.line).idx;
     const out = [v.p];
     let acc = 0;
-    for (let k = i + 1; k < v.line.length && acc < 3000; k++) {
+    for (let k = i + 1; k < v.line.length && acc < max; k++) {
       acc += LR.geo.dist(out[out.length - 1], v.line[k]);
       out.push(v.line[k]);
     }
     return out.map(([a, b]) => [Math.round(a * 1e5) / 1e5, Math.round(b * 1e5) / 1e5]);
   }
-  setInterval(() => {
-    try {
-      const list = [...vehicles.values()].filter((v) => Date.now() - v.ts < 10000)
-        .map((v) => ({ id: v.id, kind: v.kind, p: v.p, ahead: routeAhead(v) }));
-      localStorage.setItem('lr-feed', JSON.stringify({ ts: Date.now(), list }));
-    } catch { /* storage unavailable */ }
-  }, 1000);
 
   // ---------- obstruction reports shared with every unit and driver ----------
   const obsListeners = [];
@@ -131,8 +200,10 @@ LR.bus = (() => {
   function shareObstruction(o) {
     addObstruction(o);
     channel?.postMessage({ type: 'obstruction', o });
+    const t = token();
+    if (t) post('obstruction', { token: t, ...o }).catch(() => {});
   }
   function onObstruction(fn) { obsListeners.push(fn); }
 
-  return { vehicles, publish, remove, onChange, startSimulation, setSpeed, shareObstruction, onObstruction };
+  return { vehicles, publish, remove, onChange, startSimulation, setSpeed, shareObstruction, onObstruction, onStatus, online: () => online, liveCount: () => liveCount, post, API };
 })();

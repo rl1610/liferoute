@@ -8,6 +8,7 @@ LR.emergency = (() => {
   let routes = [], chosen = 0, dest = null;
   let nav = null;                       // { route, m, total, startTs }
   let showUnits = true;
+  let gpsStop = null, gpsMode = false;   // following the phone's real GPS
   const sheet = () => document.getElementById('e-sheet');
 
   // ---------- setup ----------
@@ -23,6 +24,9 @@ LR.emergency = (() => {
       wire();
       // tap the map to set where the vehicle starts
       map.on('click', (e) => { if (!nav) setStart([e.latlng.lat, e.latlng.lng], 'the point you tapped'); });
+      // let the crew look around the map; follow the vehicle again after 8 s
+      map.on('dragstart', () => { if (nav) { nav.userPanned = true; clearTimeout(nav.panT); nav.panT = setTimeout(() => { if (nav) nav.userPanned = false; }, 8000); } });
+      LR.bus.onStatus(() => { const lb = document.getElementById('e-live'); if (lb && nav) { lb.outerHTML = liveBadge(); paint(); } });
       LR.ai.onUpdate(() => { drawCameras(); if (!document.getElementById('cam-panel').hidden) renderCameras(); });
       LR.vision.onUpdate(() => { if (!document.getElementById('cam-panel').hidden) renderCameras(); });
       LR.vision.refresh();
@@ -37,19 +41,60 @@ LR.emergency = (() => {
     setTimeout(() => map.invalidateSize(), 50);
   }
 
-  /** Use real GPS when the device is in Mauritius. */
+  /** Follow the phone's real GPS: the vehicle drives for real and its position is shared live. */
   function locate() {
-    if (!navigator.geolocation) { toast('GPS is not available on this device'); return; }
-    navigator.geolocation.getCurrentPosition((pos) => {
-      const p = [pos.coords.latitude, pos.coords.longitude];
-      if (p[0] < -19.9 && p[0] > -20.6 && p[1] > 57.25 && p[1] < 57.85) setStart(p, 'My GPS location');
-      else toast('Your GPS position is outside Mauritius. Pick a starting point or tap the map.');
-    }, () => toast('Location permission was not given. Pick a starting point or tap the map.'), { enableHighAccuracy: true, timeout: 8000 });
+    if (gpsStop) gpsStop();
+    toast('Finding your GPS position…');
+    let first = true;
+    gpsStop = LR.ui.watchGps((p, heading) => {
+      if (first) { first = false; gpsMode = true; setStart(p, 'My GPS location', true); return; }
+      onGpsFix(p, heading);
+    }, (msg) => { if (first) toast(msg); });
+  }
+
+  function stopGps() {
+    if (gpsStop) gpsStop();
+    gpsStop = null; gpsMode = false;
+  }
+
+  /** A new GPS fix: move the vehicle; during navigation, track progress and re-route if off the route. */
+  function onGpsFix(p, heading) {
+    me = p;
+    drawMe();
+    if (!nav) return;
+    const hit = LR.geo.distToLine(me, nav.route.line);
+    if (hit.d <= 70) nav.m = nav.cum[hit.idx] + LR.geo.dist(nav.route.line[hit.idx], me);   // progress only while on the route
+    nav.heading = heading ?? LR.geo.bearing(me, LR.geo.along(nav.route.line, nav.m + 25).p);
+    nav.off = hit.d > 70 ? (nav.off || 0) + 1 : 0;
+    if (nav.off >= 3 && Date.now() - (nav.lastReplan || 0) > 15000) { nav.lastReplan = Date.now(); replan('Off route. Recalculating.'); }
+  }
+
+  /** Make a route the active navigation route. */
+  function setNavRoute(r) {
+    nav.route = r;
+    nav.m = 0;
+    nav.cum = [0];
+    for (let i = 1; i < r.line.length; i++) nav.cum.push(nav.cum[i - 1] + LR.geo.dist(r.line[i - 1], r.line[i]));
+    nav.total = nav.cum[nav.cum.length - 1];
+  }
+
+  async function replan(say) {
+    try {
+      const fresh = await LR.routing.plan(me, dest.p, { emergency: true });
+      if (!nav || !fresh.length) return;
+      routes = fresh; chosen = 0;
+      drawRoutes();
+      setNavRoute(routes[0]);
+      layers.alt.clearLayers();
+      LR.ui.speak(say, true);
+      renderNavSheet();
+    } catch { /* keep current route */ }
   }
 
   /** Move the vehicle's starting point (before navigation). */
-  function setStart(p, name) {
+  function setStart(p, name, fromGps) {
     if (nav) return;
+    if (!fromGps) stopGps();
     me = p;
     startName = name;
     drawMe();
@@ -72,6 +117,7 @@ LR.emergency = (() => {
     });
     document.getElementById('e-signout').addEventListener('click', () => {
       stopNav(true);
+      stopGps();
       LR.auth.signOut();
       LR.bus.remove(session.id);
       LR.app.go('start');
@@ -127,7 +173,7 @@ LR.emergency = (() => {
       if (v.id === session?.id) return;
       if (v.line) L.polyline(v.line, { color: '#14B8A6', weight: 3, opacity: 0.55, dashArray: '2 8', lineCap: 'round' }).addTo(layers.units);
       L.marker(v.p, { icon: divIcon(`mk--unit ${v.kind}`, icon(kindIcon[v.kind] || 'siren'), 30) })
-        .bindPopup(`<b class="mono">${esc(v.id)}</b> · ${esc(v.service)}<br>To ${esc(v.dest || '—')}<br>ETA <b class="num">${fmtMin(v.eta || 0)} min</b>`)
+        .bindPopup(`<b class="mono">${esc(v.label || v.id)}</b> · ${esc(v.service)}${v.remote ? " · live" : " · simulated"}<br>To ${esc(v.dest || '—')}<br>ETA <b class="num">${fmtMin(v.eta || 0)} min</b>`)
         .addTo(layers.units);
     });
     paint();
@@ -257,7 +303,9 @@ LR.emergency = (() => {
   function startNav() {
     LR.ui.unlockAudio();
     const r = routes[chosen];
-    nav = { route: r, m: 0, total: LR.geo.length(r.line), last: performance.now(), stepIdx: 0, lastCheck: Date.now(), lastTraffic: Date.now(), warned: new Set() };
+    nav = { m: 0, last: performance.now(), stepIdx: 0, lastCheck: 0, lastTraffic: Date.now(), warned: new Set(), gps: gpsMode };
+    setNavRoute(r);
+    LR.ui.keepAwake(true);
     layers.alt.clearLayers();
     document.getElementById('e-banner').hidden = false;
     LR.ui.speak(`Emergency navigation started. ${fmtMin(r.eta)} minutes to ${dest.name}. Signal priority requested along the route.`);
@@ -276,23 +324,43 @@ LR.emergency = (() => {
         <span class="body-lg muted num">${fmtDist(remaining)} · arrive ${arrive.toTimeString().slice(0, 5)}</span></div>
       <div class="badges">
         <span class="badge badge--accent">${icon('traffic-cone')}<span class="num" id="e-sig-count">${r.signals.filter((j) => j.done).length}/${r.signals.length}</span> signals cleared</span>
-        <span class="badge badge--good">${icon('users')}Nearby drivers alerted</span>
+        ${liveBadge()}
+        <span class="badge">${icon(nav.gps ? 'locate-fixed' : 'play')}${nav.gps ? 'Live GPS' : 'Demo drive'}</span>
       </div>
+      <button class="button-secondary button-with-icon" id="e-civ">${icon('share-2')}Send a driver a test link</button>
       <button class="button-secondary button-with-icon" id="e-jam">${icon('cctv')}Demo: camera sees a jam ahead</button>
-      <button class="button-secondary button-with-icon" id="e-civ">${icon('map')}Test driver alert in Google Maps</button>
       <div class="button-row">
         <button class="button-secondary button-with-icon" id="e-report2">${icon('triangle-alert')}Report obstruction</button>
         <button class="button-primary button-danger button-with-icon" id="e-end" style="background:#EF4444;color:#fff">${icon('square')}End</button>
       </div>`;
     paint();
     document.getElementById('e-end').onclick = () => stopNav();
-    document.getElementById('e-civ').onclick = () => {
-      // open Google Maps (with the LifeRoute extension) about 1.5 km ahead on this route
-      const p = LR.geo.along(nav.route.line, nav.m + 1500).p;
-      window.open(`https://www.google.com/maps/@${p[0].toFixed(5)},${p[1].toFixed(5)},16z`, '_blank');
-    };
+    document.getElementById('e-civ').onclick = shareDriverLink;
     document.getElementById('e-report2').onclick = () => reportObstruction(L.latLng(me));
     document.getElementById('e-jam').onclick = demoJamAhead;
+  }
+
+  function liveBadge() {
+    const on = LR.bus.online() && session.token;
+    return `<span class="badge ${on ? 'badge--good' : ''}" id="e-live">${icon(on ? 'radio-tower' : 'wifi-off')}${on ? 'Live: drivers ahead are alerted' : session.token ? 'Connecting…' : 'Offline: not shared'}</span>`;
+  }
+
+  /**
+   * Send a friend a link for their phone: it opens the driver view and, when
+   * they tap "Start the test", places them about 1.5 km ahead of this vehicle on
+   * its live route. (Driving for real, they can follow their own GPS instead.)
+   */
+  async function shareDriverLink() {
+    const url = `${location.origin}${location.pathname}?test=path#civilian`;
+    const text = 'LifeRoute test: open this link as a driver and tap "Start the test". You will be warned when my ambulance approaches.';
+    try {
+      if (navigator.share) { await navigator.share({ title: 'LifeRoute driver alert test', text, url }); return; }
+      await navigator.clipboard.writeText(url);
+      toast('Link copied. Send it to the driver (WhatsApp, SMS…).');
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      window.prompt('Copy this link and send it to the driver:', url);
+    }
   }
 
   // ---------- re-routing on camera-detected congestion ----------
@@ -334,7 +402,7 @@ LR.emergency = (() => {
         const saved = Math.max(1, Math.round((current - around.eta) / 60));
         routes = [around, ...fresh.filter((r) => r !== around)]; chosen = 0;
         drawRoutes();
-        nav.route = around; nav.m = 0; nav.total = LR.geo.length(around.line);
+        setNavRoute(around);
         layers.alt.clearLayers();
         LR.ui.speak(`Camera ${jam.c.id.replace('CAM-', '')} shows ${lv} traffic ahead. Re-routing around it, about ${saved} minute${saved === 1 ? '' : 's'} faster than going through the jam.`, true);
         toast(`${jam.c.id}: ${lv} traffic ahead · re-routed, ${saved} min faster than through the jam`);
@@ -369,24 +437,25 @@ LR.emergency = (() => {
     if (!nav) return;
     const dt = Math.min(0.5, (now - nav.last) / 1000);
     nav.last = now;
-    nav.m += 18 * 2 * dt;                       // demo speed (time runs 2× faster)
+    if (!nav.gps) nav.m += 18 * 2 * dt;         // demo drive (time runs 2× faster); live GPS moves it otherwise
     const a = LR.geo.along(nav.route.line, nav.m);
     const b = LR.geo.along(nav.route.line, nav.m + 25);
-    me = a.p;
-    drawMe();
-    map.panTo(me, { animate: false });
+    if (!nav.gps) { me = a.p; drawMe(); }
+    if (!nav.userPanned) map.panTo(me, { animate: false });
     updateBanner();
     updateSignals();
     if (Math.round(nav.m) % 60 < 2) renderNavSheetLite();
-    if (Date.now() - nav.lastCheck > 4000) {
+    if (Date.now() - nav.lastCheck > 2000) {
       nav.lastCheck = Date.now();
       LR.bus.publish({
-        id: session.id, kind: session.kind, service: session.service, p: me, heading: LR.geo.bearing(a.p, b.p),
-        line: nav.route.line.slice(Math.max(0, a.idx)), dest: dest.name, eta: nav.route.eta * (1 - nav.m / nav.total),
+        id: session.id, kind: session.kind, service: session.service, p: me, heading: nav.gps && nav.heading != null ? nav.heading : LR.geo.bearing(a.p, b.p),
+        line: nav.route.line, dest: dest.name, eta: nav.route.eta * Math.max(0, 1 - nav.m / nav.total),
       });
+      const lb = document.getElementById('e-live');
+      if (lb) { lb.outerHTML = liveBadge(); paint(); }
     }
     if (Date.now() - nav.lastTraffic > 6000) { nav.lastTraffic = Date.now(); checkTraffic(); }
-    if (a.done) { arrive(); return; }
+    if (nav.gps ? LR.geo.dist(me, dest.p) < 40 : a.done) { arrive(); return; }
     requestAnimationFrame(drive);
   }
 
@@ -442,7 +511,7 @@ LR.emergency = (() => {
       if (!fresh.length || fresh[0].blocked.length) return;
       routes = fresh; chosen = 0;
       drawRoutes();
-      nav.route = routes[0]; nav.m = 0; nav.total = LR.geo.length(routes[0].line);
+      setNavRoute(routes[0]);
       LR.ui.speak('Obstruction ahead. Route recalculated.', true);
       toast(newObstruction ? 'New obstruction reported · route recalculated' : 'Route recalculated');
     } catch { /* keep current route */ }
@@ -451,6 +520,7 @@ LR.emergency = (() => {
   function stopNav(silent) {
     if (!nav) return;
     nav = null;
+    LR.ui.keepAwake(false);
     document.getElementById('e-banner').hidden = true;
     LR.bus.remove(session.id);
     if (!silent) { clearRoute(); showPick(); map.setView(me, 13); }
