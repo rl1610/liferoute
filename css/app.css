@@ -231,6 +231,7 @@ svg.lucide { width: 20px; height: 20px; flex: none; }
 .nav-banner svg.lucide { width: 32px; height: 32px; }
 
 /* civilian emergency alert */
+.navigating .ev-alert { top: 160px; }
 .ev-alert {
   position: absolute; top: 68px; left: 12px; right: 12px; z-index: 11;
   display: flex; align-items: center; gap: 12px;

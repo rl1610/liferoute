@@ -179,7 +179,7 @@ LR.civilian = (() => {
       ${LR.ui.congestionBar(route.levels)}
       ${voiceBlock()}
       <div id="c-reroute"></div>
-      <button class="button-primary button-with-icon" id="c-go">${icon('navigation')}${nav ? 'Navigating…' : 'Continue to Navigation'}</button>
+      <button class="button-primary button-with-icon" id="c-go">${icon('navigation')}Continue to Navigation</button>
       <button class="button-secondary" id="c-change">Change destination</button>`;
     paint();
     document.getElementById('c-go').onclick = startNav;
@@ -299,7 +299,7 @@ LR.civilian = (() => {
     if (btn) btn.onclick = () => {
       route = alt; alt = null; rerouteFor = '';
       drawRoute(); showRoute();
-      if (nav) { nav.total = LR.geo.length(route.line); nav.m = 0; }
+      if (nav) { nav.total = LR.geo.length(route.line); nav.m = 0; renderNavSheet(); }
       LR.ui.speak('Alternative route accepted. Thank you for keeping the way clear.');
     };
   }
@@ -308,10 +308,61 @@ LR.civilian = (() => {
   function startNav() {
     if (nav || !route) return;
     LR.ui.unlockAudio();
-    nav = { m: 0, total: LR.geo.length(route.line), last: performance.now(), heading: 0 };
-    map.setView(me, 15);
-    showRoute();
+    nav = { m: 0, total: LR.geo.length(route.line), last: performance.now(), heading: 0, lastSheet: 0 };
+    document.getElementById('s-civilian').classList.add('navigating');
+    document.getElementById('c-banner').hidden = false;
+    map.setView(me, 16);
+    renderNavSheet();
+    if (voiceReady && sound) LR.ui.speak(`Navigation started. ${fmtMin(route.eta)} minutes to ${dest.name}.`);
     requestAnimationFrame(drive);
+  }
+
+  /** The bottom sheet while driving: time left, distance, arrival, End. */
+  function renderNavSheet() {
+    const remaining = Math.max(0, nav.total - nav.m);
+    const etaS = route.eta * (remaining / nav.total);
+    const arrive = new Date(Date.now() + etaS * 1000);
+    sheet().innerHTML = `
+      <div>
+        <div class="label-sm muted">To ${esc(dest.name)}</div>
+        <div class="eta"><span class="eta__big" id="c-eta">${fmtMin(etaS)}</span><span class="eta__unit">min</span>
+          <span class="body-lg muted num" id="c-left">${fmtDist(remaining)} · arrive ${arrive.toTimeString().slice(0, 5)}</span></div>
+      </div>
+      ${voiceBlock()}
+      <div id="c-reroute"></div>
+      <button class="button-secondary button-with-icon" id="c-end">${icon('square')}End navigation</button>`;
+    paint();
+    document.getElementById('c-voice')?.addEventListener('click', enableVoice);
+    document.getElementById('c-end').onclick = () => { stopNav(); showRoute(); };
+    renderReroute();
+  }
+
+  function updateNavSheet() {
+    const remaining = Math.max(0, nav.total - nav.m);
+    const etaS = route.eta * (remaining / nav.total);
+    const e = document.getElementById('c-eta');
+    const l = document.getElementById('c-left');
+    if (e) e.textContent = fmtMin(etaS);
+    if (l) l.textContent = `${fmtDist(remaining)} · arrive ${new Date(Date.now() + etaS * 1000).toTimeString().slice(0, 5)}`;
+  }
+
+  /** Turn-by-turn banner: the next manoeuvre and how far away it is. */
+  function updateBanner() {
+    const steps = route.steps || [];
+    if (!steps.length) return;
+    let acc = 0, next = steps[steps.length - 1], distTo = 0;
+    for (let k = 0; k < steps.length; k++) {
+      acc += steps[k].distance;
+      if (acc > nav.m + 5) { next = steps[Math.min(k + 1, steps.length - 1)]; distTo = acc - nav.m; break; }
+    }
+    document.getElementById('c-turn').textContent = LR.ui.stepText(next);
+    document.getElementById('c-turn-dist').textContent = `in ${fmtDist(distTo)}`;
+    const ic = document.getElementById('c-turn-icon');
+    const want = LR.ui.stepIcon(next);
+    if (ic && ic.getAttribute('data-lucide') !== want) {
+      ic.outerHTML = `<i data-lucide="${want}" id="c-turn-icon"></i>`;
+      paint();
+    }
   }
 
   function drive(now) {
@@ -327,11 +378,24 @@ LR.civilian = (() => {
     nav.heading = LR.geo.bearing(a.p, b.p);
     drawMe();
     map.panTo(me, { animate: false });
-    if (a.done) { toast(`Arrived at ${dest.name}`); stopNav(); showRoute(); return; }
+    updateBanner();
+    if (now - nav.lastSheet > 1000) { nav.lastSheet = now; updateNavSheet(); }
+    if (a.done) {
+      toast(`Arrived at ${dest.name}`);
+      if (voiceReady && sound) LR.ui.speak(`You have arrived at ${dest.name}.`);
+      stopNav();
+      showRoute();
+      return;
+    }
     requestAnimationFrame(drive);
   }
 
-  function stopNav() { nav = null; }
+  function stopNav() {
+    nav = null;
+    document.getElementById('s-civilian')?.classList.remove('navigating');
+    const bn = document.getElementById('c-banner');
+    if (bn) bn.hidden = true;
+  }
 
   /** Demo helper: place the car (also done by tapping the map). */
   function setPosition(p) { setStart(p, 'the chosen point'); }
