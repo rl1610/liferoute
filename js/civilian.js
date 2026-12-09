@@ -1,0 +1,272 @@
+/*
+ * Civilian driver interface (light mode).
+ *
+ * Privacy: civilians never see exact emergency-vehicle positions, routes to
+ * their destinations, or any police vehicle on the map. They only get the
+ * number of vehicles approaching, a rough distance and direction, and the
+ * short stretch of road nearby that should be kept clear.
+ */
+window.LR = window.LR || {};
+
+LR.civilian = (() => {
+  const { icon, paint, fmtMin, fmtDist, esc, divIcon, toast } = LR.ui;
+  const WARN_M = 2500, CRITICAL_M = 700, CORRIDOR_M = 70;
+  let map, me, meMarker, destMarker, layers = {};
+  let route = null, alt = null, dest = null, nav = null;
+  let sound = true, lastSpoken = { count: 0, level: 0, ts: 0 };
+  let started = false;
+  const sheet = () => document.getElementById('c-sheet');
+
+  function open() {
+    if (!map) {
+      map = LR.ui.map('cmap', false);
+      layers = { route: L.layerGroup().addTo(map), alt: L.layerGroup().addTo(map), zones: L.layerGroup().addTo(map), obs: L.layerGroup().addTo(map) };
+      document.getElementById('c-sound').addEventListener('click', (e) => {
+        sound = !sound;
+        e.currentTarget.setAttribute('aria-pressed', String(sound));
+        e.currentTarget.innerHTML = icon(sound ? 'volume-2' : 'volume-x');
+        paint();
+        LR.ui.unlockAudio();
+        toast(sound ? 'Voice alerts on' : 'Voice alerts off');
+      });
+      LR.bus.onObstruction(drawObstructions);
+      setInterval(checkEmergency, 1000);
+    }
+    me = me || [-20.1950, 57.4935];   // default: Pailles, near the M1 into Port Louis
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition((pos) => {
+        const p = [pos.coords.latitude, pos.coords.longitude];
+        if (p[0] < -19.9 && p[0] > -20.6 && p[1] > 57.25 && p[1] < 57.85) { me = p; drawMe(); }
+      }, () => {}, { timeout: 6000 });
+    }
+    if (!started) { LR.bus.startSimulation(null); started = true; }
+    drawMe(); drawObstructions();
+    map.setView(me, 13);
+    if (!route) showPick();
+    setTimeout(() => map.invalidateSize(), 50);
+  }
+
+  function drawMe() {
+    if (!meMarker) meMarker = L.marker(me, { icon: divIcon('mk--car', icon('car'), 30), zIndexOffset: 900 }).addTo(map);
+    meMarker.setLatLng(me);
+    paint();
+  }
+
+  function drawObstructions() {
+    if (!map) return;
+    layers.obs.clearLayers();
+    LR.data.obstructions.forEach((o) => {
+      L.marker([o.lat, o.lng], { icon: divIcon('mk--obs', icon('triangle-alert'), 28) })
+        .bindPopup(`<b>Road obstructed</b><br>${esc(o.label)}`).addTo(layers.obs);
+    });
+    paint();
+  }
+
+  // ---------- destination ----------
+  function showPick() {
+    sheet().innerHTML = `
+      <div class="search">
+        <h2 class="title-md">Where are you going?</h2>
+        <label class="input-field-icon">${icon('search')}<input id="c-q" placeholder="Search a place in Mauritius" autocomplete="off"></label>
+        <div class="chips">${LR.data.places.map((d) => `<button class="chip" data-dest="${d.id}">${icon('map-pin')}${esc(d.name)}</button>`).join('')}</div>
+        <div class="results" id="c-results"></div>
+        <p class="body-md muted">Tip: tap the map to set where you are.</p>
+      </div>`;
+    paint();
+    sheet().querySelectorAll('[data-dest]').forEach((b) => b.addEventListener('click', () => {
+      const d = LR.data.places.find((x) => x.id === b.dataset.dest);
+      planTo({ name: d.name, p: [d.lat, d.lng] });
+    }));
+    LR.emergency.searchBox(document.getElementById('c-q'), document.getElementById('c-results'), planTo);
+    map.off('click').on('click', (e) => { if (!nav) { me = [e.latlng.lat, e.latlng.lng]; drawMe(); if (dest) planTo(dest); } });
+  }
+
+  async function planTo(d) {
+    dest = d;
+    LR.ui.unlockAudio();
+    if (destMarker) destMarker.remove();
+    destMarker = L.marker(d.p, { icon: divIcon('mk--dest', icon('flag'), 30) }).addTo(map);
+    sheet().innerHTML = `<p class="body-md muted">Finding your route…</p>`;
+    try {
+      const list = await LR.routing.plan(me, d.p, {});
+      route = list[0];
+      alt = null;
+      drawRoute();
+      map.fitBounds(L.latLngBounds(route.line).pad(0.15), { paddingBottomRight: [0, 220] });
+      showRoute();
+    } catch (e) {
+      sheet().innerHTML = `<p class="alert alert-error">${esc(e.message)}. Check the internet connection.</p>`;
+    }
+  }
+
+  function drawRoute() {
+    layers.route.clearLayers(); layers.alt.clearLayers();
+    if (alt) L.polyline(alt.line, { color: '#22C55E', weight: 6, opacity: 0.9, dashArray: '10 8' }).addTo(layers.alt);
+    if (route) L.polyline(route.line, { color: '#2563EB', weight: 6, opacity: 0.95 }).addTo(layers.route);
+  }
+
+  function showRoute() {
+    sheet().innerHTML = `
+      <div>
+        <div class="label-sm muted">To ${esc(dest.name)}</div>
+        <div class="eta"><span class="eta__big">${fmtMin(route.eta)}</span><span class="eta__unit">min</span>
+          <span class="body-lg muted num">${fmtDist(route.distance)}</span></div>
+      </div>
+      ${LR.ui.congestionBar(route.levels)}
+      <div id="c-reroute"></div>
+      <button class="button-primary button-with-icon" id="c-go">${icon('navigation')}${nav ? 'Navigating…' : 'Continue to Navigation'}</button>
+      <button class="button-secondary" id="c-change">Change destination</button>`;
+    paint();
+    document.getElementById('c-go').onclick = startNav;
+    document.getElementById('c-change').onclick = () => { stopNav(); route = null; layers.route.clearLayers(); layers.alt.clearLayers(); showPick(); };
+    renderReroute();
+  }
+
+  // ---------- emergency awareness ----------
+  let approaching = [];       // [{ v, d, rel }]
+  let corridors = [];          // EV route lines that cross my route ahead
+
+  function checkEmergency() {
+    if (!map) return;
+    approaching = [];
+    corridors = [];
+    const ahead = route ? route.line.slice(LR.geo.distToLine(me, route.line).idx, LR.geo.distToLine(me, route.line).idx + 120) : null;
+    LR.bus.vehicles.forEach((v) => {
+      const d = LR.geo.dist(me, v.p);
+      if (d > WARN_M || !v.line || v.line.length < 2) return;
+      // is the vehicle heading my way? (my position, or my next stretch of road, lies on its route ahead of it)
+      const onPath = LR.geo.distToLine(me, v.line).d < CORRIDOR_M;
+      const crosses = ahead && LR.geo.overlap(ahead, v.line, CORRIDOR_M) > 0.05;
+      if (!onPath && !crosses) return;
+      const myIdx = LR.geo.distToLine(me, v.line).idx;
+      const itsIdx = LR.geo.distToLine(v.p, v.line).idx;
+      if (onPath && itsIdx > myIdx + 2) return;          // it has already passed me
+      approaching.push({ v, d, rel: relative(v) });
+      corridors.push(v.line);
+    });
+    drawZones();
+    updateAlert();
+    renderReroute();
+  }
+
+  function relative(v) {
+    if (!nav && !route) return 'nearby';
+    const myHeading = nav ? nav.heading : route ? LR.geo.bearing(route.line[0], route.line[Math.min(5, route.line.length - 1)]) : 0;
+    const diff = ((LR.geo.bearing(me, v.p) - myHeading + 540) % 360) - 180;
+    if (Math.abs(diff) > 135) return 'behind you';
+    if (Math.abs(diff) < 45) return 'ahead';
+    return diff > 0 ? 'to your right' : 'to your left';
+  }
+
+  /** Show only the nearby stretch of road to keep clear; never the vehicle itself or police. */
+  function drawZones() {
+    layers.zones.clearLayers();
+    approaching.forEach(({ v }) => {
+      if (v.kind === 'police') return;   // police movements are never drawn for civilians
+      const i = LR.geo.distToLine(me, v.line).idx;
+      const near = v.line.slice(Math.max(0, i - 60), i + 25);
+      if (near.length > 1) L.polyline(near, { color: '#EF4444', weight: 9, opacity: 0.35 }).addTo(layers.zones);
+    });
+  }
+
+  function updateAlert() {
+    const box = document.getElementById('c-alert');
+    if (!approaching.length) {
+      if (!box.hidden) { box.hidden = true; toast('The emergency vehicles have passed'); }
+      lastSpoken = { count: 0, level: 0, ts: 0 };
+      return;
+    }
+    const n = approaching.length;
+    const nearest = Math.min(...approaching.map((a) => a.d));
+    const level = nearest < CRITICAL_M ? 2 : 1;
+    const rel = approaching.sort((a, b) => a.d - b.d)[0].rel;
+    const band = nearest < 400 ? 'Very close' : nearest < 1000 ? 'Within 1 km' : `About ${Math.round(nearest / 500) / 2} km`;
+    const word = n === 1 ? 'emergency vehicle' : 'emergency vehicles';
+    const advice = level === 2 ? 'Keep left, slow down and give way.' : 'Be ready to keep left and give way.';
+    box.hidden = false;
+    box.classList.toggle('is-warning', level === 1);
+    box.classList.toggle('is-pulse', level === 2);
+    document.getElementById('c-alert-title').textContent = `${n} ${word} approaching`;
+    document.getElementById('c-alert-sub').textContent = `${band} ${rel}. ${advice}`;
+    // speak when the number or the urgency changes, and remind every 25 s
+    if (sound && (n !== lastSpoken.count || level > lastSpoken.level || Date.now() - lastSpoken.ts > 25000)) {
+      const nWord = ['', 'One', 'Two', 'Three', 'Four', 'Five'][n] || String(n);
+      const dist = nearest < 1000 ? `about ${Math.round(nearest / 100) * 100} metres` : `about ${(Math.round(nearest / 500) / 2)} kilometres`;
+      LR.ui.speak(`Attention. ${nWord} ${word} approaching, ${dist} ${rel}. ${advice}`, level === 2);
+      lastSpoken = { count: n, level, ts: Date.now() };
+    }
+  }
+
+  // ---------- rerouting suggestion ----------
+  let rerouteBusy = false, rerouteFor = '';
+  async function renderReroute() {
+    const box = document.getElementById('c-reroute');
+    if (!box) return;
+    const conflict = route && corridors.length ? Math.max(...corridors.map((c) => LR.geo.overlap(route.line, c, CORRIDOR_M))) : 0;
+    if (!route || conflict < 0.03) { box.innerHTML = ''; alt = null; drawRoute(); return; }
+    const key = corridors.length + ':' + route.distance;
+    if (!alt && !rerouteBusy && rerouteFor !== key) {
+      rerouteBusy = true; rerouteFor = key;
+      try {
+        const list = await LR.routing.plan(me, dest.p, { avoid: corridors });
+        const best = list.find((r) => (r.conflict || 0) < conflict - 0.02);
+        alt = best || null;
+        drawRoute();
+      } catch { /* offline */ }
+      rerouteBusy = false;
+    }
+    box.innerHTML = alt ? `
+      <div class="alert" style="border-left:4px solid #F59E0B">
+        ${icon('git-branch')}
+        <div style="display:grid;gap:8px;flex:1">
+          <div><div class="label-lg">Your route crosses an emergency route</div>
+          <div class="body-md muted">Take this alternative to keep the way clear: <b class="num">${fmtMin(alt.eta)} min</b> (${alt.eta > route.eta ? `+${fmtMin(alt.eta - route.eta)} min` : 'no extra time'}).</div></div>
+          <button class="button-primary button-with-icon" id="c-accept">${icon('check')}Accept Alternative Route</button>
+        </div>
+      </div>` : `
+      <div class="alert" style="border-left:4px solid #F59E0B">${icon('triangle-alert')}
+        <p class="body-md">Your route crosses an emergency route. Keep left and give way when they pass.</p></div>`;
+    paint();
+    const btn = document.getElementById('c-accept');
+    if (btn) btn.onclick = () => {
+      route = alt; alt = null; rerouteFor = '';
+      drawRoute(); showRoute();
+      if (nav) { nav.total = LR.geo.length(route.line); nav.m = 0; }
+      LR.ui.speak('Alternative route accepted. Thank you for keeping the way clear.');
+    };
+  }
+
+  // ---------- navigation (simulated drive for the demo) ----------
+  function startNav() {
+    if (nav || !route) return;
+    LR.ui.unlockAudio();
+    nav = { m: 0, total: LR.geo.length(route.line), last: performance.now(), heading: 0 };
+    map.setView(me, 15);
+    showRoute();
+    requestAnimationFrame(drive);
+  }
+
+  function drive(now) {
+    if (!nav) return;
+    const dt = Math.min(0.5, (now - nav.last) / 1000);
+    nav.last = now;
+    // slow down when an emergency vehicle is very close (giving way)
+    const close = approaching.some((a) => a.d < CRITICAL_M);
+    nav.m += (close ? 4 : 13) * 2 * dt;
+    const a = LR.geo.along(route.line, nav.m);
+    const b = LR.geo.along(route.line, nav.m + 20);
+    me = a.p;
+    nav.heading = LR.geo.bearing(a.p, b.p);
+    drawMe();
+    map.panTo(me, { animate: false });
+    if (a.done) { toast(`Arrived at ${dest.name}`); stopNav(); showRoute(); return; }
+    requestAnimationFrame(drive);
+  }
+
+  function stopNav() { nav = null; }
+
+  /** Demo helper: place the car (also done by tapping the map). */
+  function setPosition(p) { me = p; drawMe(); if (dest && !nav) planTo(dest); }
+
+  return { open, setPosition };
+})();

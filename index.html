@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>LifeRoute · Smart emergency routing for Mauritius</title>
+  <meta name="description" content="LifeRoute guides emergency vehicles on the fastest route and warns civilian drivers early, using AI road cameras and live GPS.">
+  <meta name="theme-color" content="#0F172A">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230F172A'/><path d='M8 24c4-8 12-4 16-16' stroke='%2314B8A6' stroke-width='3' fill='none' stroke-linecap='round'/><circle cx='8' cy='24' r='3' fill='%2314B8A6'/><circle cx='24' cy='8' r='3' fill='%23F8FAFC'/></svg>">
+</head>
+<body>
+
+  <!-- ===================== Start ===================== -->
+  <section class="screen light" id="s-start" aria-labelledby="start-title">
+    <div class="start">
+      <div class="brand">
+        <span class="brand__mark" aria-hidden="true"><i data-lucide="route"></i></span>
+        <span class="brand__name">LifeRoute</span>
+      </div>
+      <h1 id="start-title" class="display">Clear roads for every emergency.</h1>
+      <p class="body-lg muted">AI road cameras and live GPS guide emergency vehicles on the fastest route and warn other drivers early, across Mauritius.</p>
+
+      <div class="role-list">
+        <button class="card card-interactive role role--emergency" data-go="login">
+          <span class="role__icon"><i data-lucide="siren"></i></span>
+          <span class="role__text">
+            <span class="title-md">Emergency services</span>
+            <span class="body-md muted">Ambulance, fire and police crews. Secure sign-in.</span>
+          </span>
+          <i data-lucide="chevron-right" class="role__chev"></i>
+        </button>
+        <button class="card card-interactive role role--civilian" data-go="civilian">
+          <span class="role__icon"><i data-lucide="car"></i></span>
+          <span class="role__text">
+            <span class="title-md">Civilian driver</span>
+            <span class="body-md muted">Get early alerts and a route that keeps the way clear.</span>
+          </span>
+          <i data-lucide="chevron-right" class="role__chev"></i>
+        </button>
+      </div>
+
+      <div class="alert alert-info">
+        <i data-lucide="info"></i>
+        <p class="body-md">Prototype. Road cameras and other units are simulated; routes use real Mauritius roads. Open a second window as a civilian driver to see emergency alerts live.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== Emergency sign-in ===================== -->
+  <section class="screen dark" id="s-login" aria-labelledby="login-title" hidden>
+    <div class="page">
+      <button class="button-icon" data-go="start" aria-label="Back"><i data-lucide="arrow-left"></i></button>
+      <h1 id="login-title" class="headline-lg">Sign in to emergency navigation</h1>
+      <p class="body-md muted">Scan the QR code inside your vehicle, then enter your driver PIN.</p>
+
+      <form id="login-form" class="form" autocomplete="off" novalidate>
+        <label class="input-field">
+          <span class="label-sm">Vehicle ID</span>
+          <span class="input-field-icon">
+            <i data-lucide="truck"></i>
+            <input id="vehicle-id" class="mono" placeholder="e.g. AMB-0147" autocapitalize="characters" spellcheck="false" required>
+            <button type="button" class="input-action" id="scan-btn" aria-label="Scan vehicle QR code"><i data-lucide="scan-qr-code"></i></button>
+          </span>
+        </label>
+        <label class="input-field">
+          <span class="label-sm">Driver PIN</span>
+          <span class="input-field-icon">
+            <i data-lucide="lock-keyhole"></i>
+            <input id="pin" type="password" inputmode="numeric" maxlength="8" placeholder="4–8 digits" required>
+          </span>
+        </label>
+        <p class="alert alert-error" id="login-error" role="alert" hidden></p>
+        <button class="button-primary button-with-icon" type="submit"><i data-lucide="shield-check"></i>Sign in securely</button>
+      </form>
+
+      <details class="demo">
+        <summary class="label-lg">Demo vehicles for judges</summary>
+        <p class="body-md muted">Every demo vehicle uses PIN <span class="mono">2468</span>. Scan a code from another screen, or type the ID.</p>
+        <div class="demo__grid" id="demo-qr"></div>
+      </details>
+    </div>
+
+    <div class="scanner" id="scanner" hidden>
+      <div class="scanner__box">
+        <video id="scan-video" playsinline muted></video>
+        <div class="scanner__frame" aria-hidden="true"></div>
+      </div>
+      <p class="body-md">Point the camera at the vehicle QR code</p>
+      <button class="button-secondary" id="scan-cancel">Cancel</button>
+    </div>
+  </section>
+
+  <!-- ===================== Emergency navigation ===================== -->
+  <section class="screen dark" id="s-emergency" aria-label="Emergency navigation" hidden>
+    <div class="map" id="emap"></div>
+
+    <header class="topbar">
+      <span class="pill pill--unit"><span class="live-dot"></span><span class="mono" id="e-unit">AMB-0147</span></span>
+      <span class="topbar__spacer"></span>
+      <button class="button-icon" id="e-cams" aria-label="Road cameras"><i data-lucide="cctv"></i></button>
+      <button class="button-icon" id="e-units" aria-pressed="true" aria-label="Show other units"><i data-lucide="radio-tower"></i></button>
+      <button class="button-icon" id="e-signout" aria-label="Sign out"><i data-lucide="log-out"></i></button>
+    </header>
+
+    <div class="nav-banner" id="e-banner" hidden>
+      <i data-lucide="corner-up-right" id="e-turn-icon"></i>
+      <div>
+        <div class="headline-md" id="e-turn">Head north</div>
+        <div class="body-md" id="e-turn-dist">200 m</div>
+      </div>
+    </div>
+
+    <div class="sheet" id="e-sheet"></div>
+
+    <div class="sheet sheet--panel" id="cam-panel" hidden>
+      <div class="sheet__head">
+        <h2 class="title-md">Road cameras · AI congestion forecast</h2>
+        <button class="button-icon" id="cam-close" aria-label="Close"><i data-lucide="x"></i></button>
+      </div>
+      <p class="body-md muted">Each camera counts vehicles on the device and sends only numbers, never video. <span id="cam-hour"></span></p>
+      <div class="cam-list" id="cam-list"></div>
+      <label class="demo-hour">
+        <span class="label-sm">Demo: time of day</span>
+        <input type="range" id="hour-range" min="0" max="23.5" step="0.5">
+      </label>
+    </div>
+  </section>
+
+  <!-- ===================== Civilian navigation ===================== -->
+  <section class="screen light" id="s-civilian" aria-label="Civilian navigation" hidden>
+    <div class="map" id="cmap"></div>
+
+    <header class="topbar">
+      <button class="button-icon" data-go="start" aria-label="Back"><i data-lucide="arrow-left"></i></button>
+      <span class="topbar__spacer"></span>
+      <button class="button-icon" id="c-sound" aria-pressed="true" aria-label="Voice alerts on"><i data-lucide="volume-2"></i></button>
+    </header>
+
+    <div class="ev-alert" id="c-alert" role="alert" hidden>
+      <div class="ev-alert__icon"><i data-lucide="siren"></i></div>
+      <div class="ev-alert__text">
+        <div class="title-md" id="c-alert-title">2 emergency vehicles approaching</div>
+        <div class="body-md" id="c-alert-sub">Within 1 km behind you. Keep left and give way.</div>
+      </div>
+    </div>
+
+    <div class="sheet" id="c-sheet"></div>
+  </section>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+  <script src="js/data.js"></script>
+  <script src="js/geo.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/routing.js"></script>
+  <script src="js/auth.js"></script>
+  <script src="js/bus.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/emergency.js"></script>
+  <script src="js/civilian.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
