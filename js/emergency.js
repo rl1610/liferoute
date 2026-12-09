@@ -3,7 +3,7 @@ window.LR = window.LR || {};
 
 LR.emergency = (() => {
   const { icon, paint, fmtMin, fmtDist, esc, divIcon, kindIcon, toast } = LR.ui;
-  let map, me, meMarker, destMarker, session;
+  let map, me, meMarker, destMarker, session, startName = 'Port Louis';
   let layers = {};
   let routes = [], chosen = 0, dest = null;
   let nav = null;                       // { route, m, total, startTs }
@@ -21,26 +21,39 @@ LR.emergency = (() => {
         alt: L.layerGroup().addTo(map), route: L.layerGroup().addTo(map), signals: L.layerGroup().addTo(map),
       };
       wire();
+      // tap the map to set where the vehicle starts
+      map.on('click', (e) => { if (!nav) setStart([e.latlng.lat, e.latlng.lng], 'the point you tapped'); });
       LR.ai.onUpdate(() => { drawCameras(); if (!document.getElementById('cam-panel').hidden) renderCameras(); });
       LR.bus.onChange(drawUnits);
       LR.bus.onObstruction(() => { drawObstructions(); if (nav) checkReroute(true); });
     }
     const unit = LR.data.fleet.find((v) => v.id === s.id);
     me = unit.start.slice();
-    locate();
     drawCameras(); drawObstructions(); drawMe();
     map.setView(me, 13);
     showPick();
     setTimeout(() => map.invalidateSize(), 50);
   }
 
-  /** Use real GPS when the device is in Mauritius; otherwise keep the unit's base. */
+  /** Use real GPS when the device is in Mauritius. */
   function locate() {
-    if (!navigator.geolocation) return;
+    if (!navigator.geolocation) { toast('GPS is not available on this device'); return; }
     navigator.geolocation.getCurrentPosition((pos) => {
       const p = [pos.coords.latitude, pos.coords.longitude];
-      if (p[0] < -19.9 && p[0] > -20.6 && p[1] > 57.25 && p[1] < 57.85) { me = p; drawMe(); toast('Using your GPS position'); }
-    }, () => {}, { enableHighAccuracy: true, timeout: 6000 });
+      if (p[0] < -19.9 && p[0] > -20.6 && p[1] > 57.25 && p[1] < 57.85) setStart(p, 'My GPS location');
+      else toast('Your GPS position is outside Mauritius. Pick a starting point or tap the map.');
+    }, () => toast('Location permission was not given. Pick a starting point or tap the map.'), { enableHighAccuracy: true, timeout: 8000 });
+  }
+
+  /** Move the vehicle's starting point (before navigation). */
+  function setStart(p, name) {
+    if (nav) return;
+    me = p;
+    startName = name;
+    drawMe();
+    map.setView(me, Math.max(map.getZoom(), 13));
+    if (dest) planTo(dest); else showPick();
+    toast(`Starting from ${name}`);
   }
 
   function wire() {
@@ -143,6 +156,11 @@ LR.emergency = (() => {
     const quick = [...LR.data.hospitals, ...LR.data.incidents];
     sheet().innerHTML = `
       <div class="search">
+        <div class="label-sm muted">Start from · now: ${esc(startName)} · or tap the map</div>
+        <div class="chips">
+          <button class="chip" id="e-gps">${icon('locate-fixed')}My GPS location</button>
+          ${LR.data.starts.map((st) => `<button class="chip${st.name === startName ? ' is-on' : ''}" data-start="${st.id}">${icon('map-pin')}${esc(st.name)}</button>`).join('')}
+        </div>
         <h2 class="title-md">Where is the emergency?</h2>
         <label class="input-field-icon">
           ${icon('search')}
@@ -158,6 +176,11 @@ LR.emergency = (() => {
       const d = quick.find((x) => x.id === b.dataset.dest);
       planTo({ name: d.name, area: d.area, p: [d.lat, d.lng] });
     }));
+    sheet().querySelectorAll('[data-start]').forEach((b) => b.addEventListener('click', () => {
+      const st = LR.data.starts.find((x) => x.id === b.dataset.start);
+      setStart([st.lat, st.lng], st.name);
+    }));
+    document.getElementById('e-gps').onclick = locate;
     searchBox(document.getElementById('e-q'), document.getElementById('e-results'), (d) => planTo(d));
   }
 
@@ -188,7 +211,7 @@ LR.emergency = (() => {
     r.blocked.forEach((o) => avoided.delete(o.id));
     sheet().innerHTML = `
       <div>
-        <div class="label-sm muted">To ${esc(dest.name)}${dest.area ? ` · ${esc(dest.area)}` : ''}</div>
+        <div class="label-sm muted">From ${esc(startName)} to ${esc(dest.name)}${dest.area ? ` · ${esc(dest.area)}` : ''}</div>
         <div class="eta"><span class="eta__big">${fmtMin(r.eta)}</span><span class="eta__unit">min</span>
           <span class="body-lg muted num">${fmtDist(r.distance)}</span></div>
       </div>
@@ -211,7 +234,7 @@ LR.emergency = (() => {
             </button>`).join('')}
         </div>` : ''}
       <div class="button-row">
-        <button class="button-secondary button-with-icon" id="e-change">${icon('map-pin')}Change</button>
+        <button class="button-secondary button-with-icon" id="e-change">${icon('map-pin')}Change start or destination</button>
         <button class="button-secondary button-with-icon" id="e-report">${icon('triangle-alert')}Report obstruction</button>
       </div>`;
     paint();

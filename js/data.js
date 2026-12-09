@@ -25,6 +25,18 @@ LR.data = {
     { id: 'inc-grandbaie', name: 'Fire alarm', area: 'Grand Baie', lat: -20.0127, lng: 57.5806 },
   ],
 
+  // Where an emergency vehicle can start from (approximate town centres)
+  starts: [
+    { id: 'portlouis', name: 'Port Louis', lat: -20.1650, lng: 57.5050 },
+    { id: 'rosehill', name: 'Rose Hill', lat: -20.2390, lng: 57.4690 },
+    { id: 'quatrebornes', name: 'Quatre Bornes', lat: -20.2650, lng: 57.4790 },
+    { id: 'curepipe', name: 'Curepipe', lat: -20.3163, lng: 57.5256 },
+    { id: 'pamplemousses', name: 'Pamplemousses', lat: -20.1060, lng: 57.5730 },
+    { id: 'grandbaie', name: 'Grand Baie', lat: -20.0127, lng: 57.5806 },
+    { id: 'flacq', name: 'Centre de Flacq', lat: -20.1893, lng: 57.7177 },
+    { id: 'mahebourg', name: 'Mahébourg', lat: -20.4081, lng: 57.7000 },
+  ],
+
   // Civilian quick destinations
   places: [
     { id: 'caudan', name: 'Caudan Waterfront', area: 'Port Louis', lat: -20.1615, lng: 57.4975 },
