@@ -38,7 +38,7 @@ LR.bus = (() => {
     const t = token();
     if (!t || Date.now() - lastSent < 1500) return;
     lastSent = Date.now();
-    const body = { token: t, p: v.p.map((x) => Math.round(x * 1e6) / 1e6), heading: Math.round(v.heading || 0), ahead: routeAhead(v, 4000), dest: v.dest, eta: Math.round(v.eta || 0) };
+    const body = { token: t, p: v.p.map((x) => Math.round(x * 1e6) / 1e6), heading: Math.round(v.heading || 0), ahead: routeAhead(v, 6000), dest: v.dest, eta: Math.round(v.eta || 0) };
     const key = v.line ? `${v.line.length}:${v.line[0]}:${v.line[v.line.length - 1]}` : '';
     if (v.line && (key !== lastLineKey || Math.random() < 0.05)) body.line = simplify(v.line);
     try {

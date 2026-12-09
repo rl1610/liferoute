@@ -121,6 +121,24 @@ LR.app = (() => {
     err.hidden = false;
   }
 
+  /** Google Maps directions between two points. */
+  function gmapsDir(a, b) {
+    const f = (p) => `${p[0].toFixed(5)},${p[1].toFixed(5)}`;
+    return `https://www.google.com/maps/dir/${f(a)}/${f(b)}/`;
+  }
+
+  /** Open Google Maps with directions along a live emergency vehicle's route ahead. */
+  document.getElementById('test-gmaps').addEventListener('click', () => {
+    const live = [...LR.bus.vehicles.values()].filter((v) => v.remote && v.kind !== 'police' && v.ahead && v.ahead.length > 5);
+    if (!live.length) {
+      LR.ui.toast('No emergency vehicle is driving right now. Start one: Emergency services → Start navigation, then press "Test driver alert on Google Maps".');
+      return;
+    }
+    const ahead = live[0].ahead;
+    const len = LR.geo.length(ahead);
+    window.open(gmapsDir(LR.geo.along(ahead, Math.min(1500, len * 0.3)).p, LR.geo.along(ahead, len - 50).p), '_blank');
+  });
+
   // the simulated emergency units run from the start (the demo crew drives AMB-0147)
   LR.bus.startSimulation('AMB-0147');
 
@@ -128,5 +146,5 @@ LR.app = (() => {
   const first = location.hash.slice(1);
   go(screens[first] ? first : 'start');
 
-  return { go };
+  return { go, gmapsDir };
 })();

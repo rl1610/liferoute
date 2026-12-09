@@ -327,7 +327,10 @@ LR.emergency = (() => {
         ${liveBadge()}
         <span class="badge">${icon(nav.gps ? 'locate-fixed' : 'play')}${nav.gps ? 'Live GPS' : 'Demo drive'}</span>
       </div>
-      <button class="button-secondary button-with-icon" id="e-civ">${icon('share-2')}Send a driver a test link</button>
+      <div class="button-row">
+        <button class="button-secondary button-with-icon" id="e-gm">${icon('map')}Test driver alert on Google Maps</button>
+        <button class="button-secondary button-with-icon" id="e-civ">${icon('share-2')}Send link to a driver</button>
+      </div>
       <button class="button-secondary button-with-icon" id="e-jam">${icon('cctv')}Demo: camera sees a jam ahead</button>
       <div class="button-row">
         <button class="button-secondary button-with-icon" id="e-report2">${icon('triangle-alert')}Report obstruction</button>
@@ -336,6 +339,7 @@ LR.emergency = (() => {
     paint();
     document.getElementById('e-end').onclick = () => stopNav();
     document.getElementById('e-civ').onclick = shareDriverLink;
+    document.getElementById('e-gm').onclick = () => window.open(driverTestUrl(), '_blank');
     document.getElementById('e-report2').onclick = () => reportObstruction(L.latLng(me));
     document.getElementById('e-jam').onclick = demoJamAhead;
   }
@@ -346,17 +350,24 @@ LR.emergency = (() => {
   }
 
   /**
-   * Send a friend a link for their phone: it opens the driver view and, when
-   * they tap "Start the test", places them about 1.5 km ahead of this vehicle on
-   * its live route. (Driving for real, they can follow their own GPS instead.)
+   * A Google Maps directions link along this vehicle's route ahead (from ~1.5 km
+   * to ~5 km ahead). A driver with the LifeRoute extension who opens it has a
+   * route that overlaps the ambulance's, so the extension alerts them.
    */
+  function driverTestUrl() {
+    const total = nav.total;
+    const a = LR.geo.along(nav.route.line, Math.min(nav.m + 1500, total - 400)).p;
+    const b = LR.geo.along(nav.route.line, Math.min(nav.m + 5000, total - 50)).p;
+    return LR.app.gmapsDir(a, b);
+  }
+
   async function shareDriverLink() {
-    const url = `${location.origin}${location.pathname}?test=path#civilian`;
-    const text = 'LifeRoute test: open this link as a driver and tap "Start the test". You will be warned when my ambulance approaches.';
+    const url = driverTestUrl();
+    const text = 'LifeRoute test: open this in Chrome with the LifeRoute extension. Google Maps will warn you when my ambulance uses your route.';
     try {
       if (navigator.share) { await navigator.share({ title: 'LifeRoute driver alert test', text, url }); return; }
       await navigator.clipboard.writeText(url);
-      toast('Link copied. Send it to the driver (WhatsApp, SMS…).');
+      toast('Google Maps link copied. Send it to a driver who has the extension.');
     } catch (e) {
       if (e && e.name === 'AbortError') return;
       window.prompt('Copy this link and send it to the driver:', url);
