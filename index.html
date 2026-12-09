@@ -34,19 +34,32 @@
           </span>
           <i data-lucide="chevron-right" class="role__chev"></i>
         </button>
-        <button class="card card-interactive role role--civilian" data-go="civilian">
-          <span class="role__icon"><i data-lucide="car"></i></span>
+        <div class="card role role--civilian role--ext">
+          <span class="role__icon"><i data-lucide="puzzle"></i></span>
           <span class="role__text">
-            <span class="title-md">Civilian driver</span>
-            <span class="body-md muted">Get early alerts and a route that keeps the way clear.</span>
+            <span class="title-md">Civilian drivers · no app needed</span>
+            <span class="body-md muted">Add the LifeRoute extension to Google Maps and get spoken alerts when emergency vehicles approach.</span>
           </span>
-          <i data-lucide="chevron-right" class="role__chev"></i>
-        </button>
+        </div>
+        <div class="ext-actions">
+          <a class="button-primary button-with-icon button-blue" href="liferoute-google-maps-extension.zip" download>
+            <i data-lucide="download"></i>Download extension</a>
+          <button class="button-secondary button-with-icon" id="test-gmaps"><i data-lucide="map"></i>Test it on Google Maps</button>
+        </div>
+        <details class="demo how">
+          <summary class="label-lg">How to add it (Chrome or Edge, 1 minute)</summary>
+          <ol class="body-md">
+            <li>Download the extension and unzip it.</li>
+            <li>Open <span class="mono">chrome://extensions</span> (Edge: <span class="mono">edge://extensions</span>) and turn on <b>Developer mode</b>.</li>
+            <li>Click <b>Load unpacked</b> and choose the unzipped <span class="mono">liferoute-google-maps-extension</span> folder.</li>
+            <li>Keep this LifeRoute tab open (it plays the live emergency vehicles), then press <b>Test it on Google Maps</b>. An ambulance is heading to that spot: the alert appears and is read out.</li>
+          </ol>
+        </details>
       </div>
 
       <div class="alert alert-info">
         <i data-lucide="info"></i>
-        <p class="body-md">Prototype. Road cameras and other units are simulated; routes use real Mauritius roads. Open a second window as a civilian driver to see emergency alerts live.</p>
+        <p class="body-md">Prototype. Road cameras and emergency units are simulated; routes use real Mauritius roads.</p>
       </div>
     </div>
   </section>
@@ -56,14 +69,14 @@
     <div class="page">
       <button class="button-icon" data-go="start" aria-label="Back"><i data-lucide="arrow-left"></i></button>
       <h1 id="login-title" class="headline-lg">Sign in to emergency navigation</h1>
-      <p class="body-md muted">Scan the QR code inside your vehicle, then enter your driver PIN.</p>
+      <p class="body-md muted">Demo: the vehicle ID and PIN are already filled in. Just press Sign in.</p>
 
       <form id="login-form" class="form" autocomplete="off" novalidate>
         <label class="input-field">
           <span class="label-sm">Vehicle ID</span>
           <span class="input-field-icon">
             <i data-lucide="truck"></i>
-            <input id="vehicle-id" class="mono" placeholder="e.g. AMB-0147" autocapitalize="characters" spellcheck="false" required>
+            <input id="vehicle-id" class="mono" value="AMB-0147" placeholder="e.g. AMB-0147" autocapitalize="characters" spellcheck="false" required>
             <button type="button" class="input-action" id="scan-btn" aria-label="Scan vehicle QR code"><i data-lucide="scan-qr-code"></i></button>
           </span>
         </label>
@@ -71,7 +84,7 @@
           <span class="label-sm">Driver PIN</span>
           <span class="input-field-icon">
             <i data-lucide="lock-keyhole"></i>
-            <input id="pin" type="password" inputmode="numeric" maxlength="8" placeholder="4–8 digits" required>
+            <input id="pin" type="password" inputmode="numeric" maxlength="8" value="2468" placeholder="4–8 digits" required>
           </span>
         </label>
         <p class="alert alert-error" id="login-error" role="alert" hidden></p>
@@ -79,8 +92,8 @@
       </form>
 
       <details class="demo">
-        <summary class="label-lg">Demo vehicles for judges</summary>
-        <p class="body-md muted">Every demo vehicle uses PIN <span class="mono">2468</span>. Scan a code from another screen, or type the ID.</p>
+        <summary class="label-lg">Other demo vehicles and QR sign-in</summary>
+        <p class="body-md muted">In a real vehicle, crews scan the QR code inside the vehicle with the scan button next to the ID. Every demo vehicle uses PIN <span class="mono">2468</span>; tap one to use it.</p>
         <div class="demo__grid" id="demo-qr"></div>
       </details>
     </div>
@@ -131,27 +144,6 @@
     </div>
   </section>
 
-  <!-- ===================== Civilian navigation ===================== -->
-  <section class="screen light" id="s-civilian" aria-label="Civilian navigation" hidden>
-    <div class="map" id="cmap"></div>
-
-    <header class="topbar">
-      <button class="button-icon" data-go="start" aria-label="Back"><i data-lucide="arrow-left"></i></button>
-      <span class="topbar__spacer"></span>
-      <button class="button-icon" id="c-sound" aria-pressed="true" aria-label="Voice alerts on"><i data-lucide="volume-2"></i></button>
-    </header>
-
-    <div class="ev-alert" id="c-alert" role="alert" hidden>
-      <div class="ev-alert__icon"><i data-lucide="siren"></i></div>
-      <div class="ev-alert__text">
-        <div class="title-md" id="c-alert-title">2 emergency vehicles approaching</div>
-        <div class="body-md" id="c-alert-sub">Within 1 km behind you. Keep left and give way.</div>
-      </div>
-    </div>
-
-    <div class="sheet" id="c-sheet"></div>
-  </section>
-
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -166,7 +158,6 @@
   <script src="js/bus.js"></script>
   <script src="js/ui.js"></script>
   <script src="js/emergency.js"></script>
-  <script src="js/civilian.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

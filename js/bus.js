@@ -49,7 +49,10 @@ LR.bus = (() => {
 
   // ---------- simulated units ----------
   const sims = [];
+  let simStarted = false;
   async function startSimulation(excludeId) {
+    if (simStarted) return;
+    simStarted = true;
     const all = [...LR.data.hospitals, ...LR.data.incidents];
     for (const unit of LR.data.fleet) {
       if (unit.id === excludeId || !unit.dest) continue;
@@ -92,6 +95,31 @@ LR.bus = (() => {
   }, 500);
 
   function setSpeed(x) { speedScale = x; }
+
+  /**
+   * Feed for the Google Maps extension (prototype). The extension reads this
+   * from the LifeRoute tab and passes it to Google Maps tabs. Only what drivers
+   * need is shared: vehicle kind, position and the next ~3 km of its route.
+   * In production this comes from the LifeRoute alert service instead.
+   */
+  function routeAhead(v) {
+    if (!v.line || v.line.length < 2) return [];
+    const i = LR.geo.distToLine(v.p, v.line).idx;
+    const out = [v.p];
+    let acc = 0;
+    for (let k = i + 1; k < v.line.length && acc < 3000; k++) {
+      acc += LR.geo.dist(out[out.length - 1], v.line[k]);
+      out.push(v.line[k]);
+    }
+    return out.map(([a, b]) => [Math.round(a * 1e5) / 1e5, Math.round(b * 1e5) / 1e5]);
+  }
+  setInterval(() => {
+    try {
+      const list = [...vehicles.values()].filter((v) => Date.now() - v.ts < 10000)
+        .map((v) => ({ id: v.id, kind: v.kind, p: v.p, ahead: routeAhead(v) }));
+      localStorage.setItem('lr-feed', JSON.stringify({ ts: Date.now(), list }));
+    } catch { /* storage unavailable */ }
+  }, 1000);
 
   // ---------- obstruction reports shared with every unit and driver ----------
   const obsListeners = [];

@@ -7,6 +7,6 @@ function send(alert) {
 }
 
 document.getElementById('demo-warn').addEventListener('click', () =>
-  send({ count: 2, band: 'About 1 km', direction: 'behind you', critical: false }));
+  send({ count: 2, from: 'south', critical: false }));
 document.getElementById('demo-critical').addEventListener('click', () =>
-  send({ count: 1, band: 'Very close', direction: 'ahead', critical: true }));
+  send({ count: 1, from: 'north', critical: true }));

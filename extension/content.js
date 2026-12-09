@@ -1,19 +1,53 @@
 /*
- * LifeRoute alerts on Google Maps (prototype content script).
+ * LifeRoute alerts on Google Maps.
  *
- * Shows a LifeRoute banner on top of Google Maps and reads the alert aloud
- * when emergency vehicles approach the driver.
+ * Civilian drivers do not need the LifeRoute app: this extension watches the
+ * live emergency feed and, when emergency vehicles are heading towards the
+ * driver, shows a banner on Google Maps and reads it aloud with the number of
+ * vehicles, a rough distance and the direction they come from.
  *
- * Production: the extension would subscribe to the LifeRoute alert service
- * with the driver's approximate location (only while Google Maps is open and
- * the driver allows it) and receive the same anonymised alerts as the app:
- * number of vehicles, rough distance and direction, never exact positions.
- * Prototype: alerts are triggered from the extension pop-up (demo mode).
+ * Driver position: the place shown on Google Maps (the map centre in the
+ * address bar), which follows the driver during navigation. Privacy: only the
+ * count, a distance band and a direction are shown, never exact positions,
+ * destinations, or police vehicles.
  */
 (() => {
+  const WARN_M = 2500, CRITICAL_M = 700, ON_ROUTE_M = 120;
   const ID = 'liferoute-banner';
-  let hideTimer = null;
+  let feed = null, voice = true, lastSpoken = { n: 0, level: 0, ts: 0 }, demoUntil = 0;
 
+  // ---------- geometry ----------
+  const rad = (d) => (d * Math.PI) / 180;
+  function dist(a, b) {
+    const dLat = rad(b[0] - a[0]), dLng = rad(b[1] - a[1]);
+    const s = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(dLng / 2) ** 2;
+    return 2 * 6371000 * Math.asin(Math.sqrt(s));
+  }
+  function distToSegment(p, a, b) {
+    const k = Math.cos(rad(p[0]));
+    const ax = a[1] * k, ay = a[0], bx = b[1] * k, by = b[0], px = p[1] * k, py = p[0];
+    const dx = bx - ax, dy = by - ay;
+    const t = dx || dy ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy))) : 0;
+    return dist(p, [ay + t * dy, (ax + t * dx) / k]);
+  }
+  function nearLine(p, line) {
+    for (let i = 0; i < line.length - 1; i++) if (distToSegment(p, line[i], line[i + 1]) < ON_ROUTE_M) return true;
+    return false;
+  }
+  function compass(from, to) {
+    const y = Math.sin(rad(to[1] - from[1])) * Math.cos(rad(to[0]));
+    const x = Math.cos(rad(from[0])) * Math.sin(rad(to[0])) - Math.sin(rad(from[0])) * Math.cos(rad(to[0])) * Math.cos(rad(to[1] - from[1]));
+    const b = ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+    return ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'][Math.round(b / 45) % 8];
+  }
+
+  /** The driver's position: the place shown on Google Maps (…/@lat,lng,zoom…). */
+  function driverPosition() {
+    const m = location.href.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
+    return m ? [Number(m[1]), Number(m[2])] : null;
+  }
+
+  // ---------- banner ----------
   function banner() {
     let el = document.getElementById(ID);
     if (el) return el;
@@ -30,31 +64,79 @@
         <div class="lr-brand">LifeRoute · emergency alerts</div>
       </div>
       <button class="lr-close" aria-label="Dismiss">×</button>`;
-    el.querySelector('.lr-close').addEventListener('click', () => el.classList.remove('lr-on'));
+    el.querySelector('.lr-close').addEventListener('click', () => { el.classList.remove('lr-on'); lastSpoken.ts = Date.now(); });
     document.body.appendChild(el);
     return el;
   }
 
-  function show(alert) {
-    const el = banner();
-    const n = alert.count;
-    const word = n === 1 ? 'emergency vehicle' : 'emergency vehicles';
-    el.querySelector('.lr-title').textContent = `${n} ${word} approaching`;
-    el.querySelector('.lr-sub').textContent = `${alert.band} ${alert.direction}. Keep left and give way.`;
-    el.classList.toggle('lr-critical', alert.critical);
-    el.classList.add('lr-on');
-    if (alert.voice !== false && 'speechSynthesis' in window) {
-      speechSynthesis.cancel();
-      const nWord = ['', 'One', 'Two', 'Three', 'Four'][n] || String(n);
-      const u = new SpeechSynthesisUtterance(`Attention. ${nWord} ${word} approaching, ${alert.band.toLowerCase()} ${alert.direction}. Please keep left and give way.`);
-      u.lang = 'en-GB';
-      speechSynthesis.speak(u);
+  function status() {
+    let el = document.getElementById('liferoute-status');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'liferoute-status';
+      el.title = 'LifeRoute is watching for emergency vehicles near the place shown on the map';
+      document.body.appendChild(el);
     }
-    clearTimeout(hideTimer);
-    hideTimer = setTimeout(() => el.classList.remove('lr-on'), 20000);
+    const live = feed && Date.now() - feed.ts < 15000;
+    el.textContent = live ? 'LifeRoute alerts on' : 'LifeRoute · waiting for live data';
+    el.classList.toggle('lr-live', !!live);
   }
 
-  chrome.storage.onChanged.addListener((changes) => {
-    if (changes.lrAlert?.newValue) show(changes.lrAlert.newValue);
+  function show(n, nearest, from, critical) {
+    const el = banner();
+    const word = n === 1 ? 'emergency vehicle' : 'emergency vehicles';
+    const band = nearest < 400 ? 'Very close' : nearest < 1000 ? 'Within 1 km' : `About ${Math.round(nearest / 500) / 2} km away`;
+    const advice = critical ? 'Keep left, slow down and give way.' : 'Be ready to keep left and give way. If you can, take another road.';
+    el.querySelector('.lr-title').textContent = `${n} ${word} approaching`;
+    el.querySelector('.lr-sub').textContent = `${band}, coming from the ${from}. ${advice}`;
+    el.classList.toggle('lr-critical', critical);
+    el.classList.add('lr-on');
+    const level = critical ? 2 : 1;
+    if (voice && (n !== lastSpoken.n || level > lastSpoken.level || Date.now() - lastSpoken.ts > 25000)) {
+      speak(`Attention. ${['', 'One', 'Two', 'Three', 'Four', 'Five'][n] || n} ${word} approaching, ${nearest < 1000 ? `about ${Math.round(nearest / 100) * 100} metres` : `about ${Math.round(nearest / 500) / 2} kilometre${Math.round(nearest / 500) / 2 === 1 ? '' : 's'}`} away, coming from the ${from}. ${advice}`);
+      lastSpoken = { n, level, ts: Date.now() };
+    }
+  }
+
+  function hide() {
+    const el = document.getElementById(ID);
+    if (el?.classList.contains('lr-on')) el.classList.remove('lr-on');
+    lastSpoken = { n: 0, level: 0, ts: 0 };
+  }
+
+  function speak(text) {
+    if (!('speechSynthesis' in window)) return;
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'en-GB';
+    speechSynthesis.speak(u);
+  }
+
+  // ---------- live check every second ----------
+  function check() {
+    status();
+    if (Date.now() < demoUntil) return;          // a demo alert from the pop-up is showing
+    const me = driverPosition();
+    if (!me || !feed || Date.now() - feed.ts > 15000) { hide(); return; }
+    const near = feed.list.filter((v) => {
+      if (!v.ahead || v.ahead.length < 2) return false;
+      const d = dist(me, v.p);
+      return d < WARN_M && nearLine(me, v.ahead);   // within range and heading my way on its route
+    }).map((v) => ({ v, d: dist(me, v.p) })).sort((a, b) => a.d - b.d);
+    if (!near.length) { hide(); return; }
+    show(near.length, near[0].d, compass(me, near[0].v.p), near[0].d < CRITICAL_M);
+  }
+
+  chrome.storage.local.get(['lrFeed', 'lrVoice'], (r) => { feed = r.lrFeed || null; voice = r.lrVoice !== false; });
+  chrome.storage.onChanged.addListener((c) => {
+    if (c.lrFeed) feed = c.lrFeed.newValue;
+    if (c.lrVoice) voice = c.lrVoice.newValue !== false;
+    if (c.lrAlert?.newValue) {
+      const a = c.lrAlert.newValue;
+      demoUntil = Date.now() + 15000;
+      lastSpoken = { n: 0, level: 0, ts: 0 };
+      show(a.count, a.critical ? 300 : 1000, a.from || 'south', a.critical);
+    }
   });
+  setInterval(check, 1000);
 })();

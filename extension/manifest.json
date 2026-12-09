@@ -1,16 +1,48 @@
 {
   "manifest_version": 3,
   "name": "LifeRoute for Google Maps",
-  "version": "0.1.0",
-  "description": "Emergency-vehicle alerts on Google Maps for drivers in Mauritius, without installing the LifeRoute app. Prototype.",
-  "permissions": ["storage"],
-  "icons": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
-  "action": { "default_popup": "popup.html", "default_title": "LifeRoute", "default_icon": { "16": "icons/icon16.png", "48": "icons/icon48.png" } },
+  "version": "0.2.0",
+  "description": "Spoken emergency-vehicle alerts on Google Maps for drivers in Mauritius, without installing the LifeRoute app. Prototype.",
+  "permissions": [
+    "storage"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "LifeRoute",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png"
+    }
+  },
   "content_scripts": [
     {
-      "matches": ["https://www.google.com/maps/*", "https://maps.google.com/*", "https://www.google.mu/maps/*"],
-      "js": ["content.js"],
-      "css": ["content.css"],
+      "matches": [
+        "https://www.google.com/maps/*",
+        "https://maps.google.com/*",
+        "https://www.google.mu/maps/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://rl1610.github.io/liferoute/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": [
+        "relay.js"
+      ],
       "run_at": "document_idle"
     }
   ]
