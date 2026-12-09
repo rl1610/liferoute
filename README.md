@@ -21,9 +21,6 @@ then go to http://localhost:8000. Needs an internet connection for map tiles (Op
 ## Load the extension (Chrome / Edge)
 `chrome://extensions` → Developer mode → *Load unpacked* → select the `extension` folder. Open Google Maps, then use the extension pop-up's demo buttons.
 
-## Documentation
-`docs/LifeRoute_Documentation.md`: introduction, problem statement, aim and objectives, reasons and impact, literature review (to be written), technical design, feasibility study, prototype.
-
 ## Prototype limits
 Road cameras and other emergency units are simulated; signal priority is shown but not connected to real controllers; the live link between windows uses a browser channel instead of a server; QR codes use a demo signature.
 
