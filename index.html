@@ -34,32 +34,19 @@
           </span>
           <i data-lucide="chevron-right" class="role__chev"></i>
         </button>
-        <div class="card role role--civilian role--ext">
-          <span class="role__icon"><i data-lucide="puzzle"></i></span>
+        <button class="card card-interactive role role--civilian" data-go="civilian">
+          <span class="role__icon"><i data-lucide="car"></i></span>
           <span class="role__text">
-            <span class="title-md">Civilian drivers · no app needed</span>
-            <span class="body-md muted">Add the LifeRoute extension to Google Maps and get spoken alerts when emergency vehicles approach.</span>
+            <span class="title-md">Civilian driver</span>
+            <span class="body-md muted">Spoken alerts when emergency vehicles approach, and a route that keeps the way clear.</span>
           </span>
-        </div>
-        <div class="ext-actions">
-          <a class="button-primary button-with-icon button-blue" href="liferoute-google-maps-extension.zip" download>
-            <i data-lucide="download"></i>Download extension</a>
-          <button class="button-secondary button-with-icon" id="test-gmaps"><i data-lucide="map"></i>Test it on Google Maps</button>
-        </div>
-        <details class="demo how">
-          <summary class="label-lg">How to add it (Chrome or Edge, 1 minute)</summary>
-          <ol class="body-md">
-            <li>Download the extension and unzip it.</li>
-            <li>Open <span class="mono">chrome://extensions</span> (Edge: <span class="mono">edge://extensions</span>) and turn on <b>Developer mode</b>.</li>
-            <li>Click <b>Load unpacked</b> and choose the unzipped <span class="mono">liferoute-google-maps-extension</span> folder.</li>
-            <li>Keep this LifeRoute tab open (it plays the live emergency vehicles), then press <b>Test it on Google Maps</b>. An ambulance is heading to that spot: the alert appears and is read out.</li>
-          </ol>
-        </details>
+          <i data-lucide="chevron-right" class="role__chev"></i>
+        </button>
       </div>
 
       <div class="alert alert-info">
         <i data-lucide="info"></i>
-        <p class="body-md">Prototype. Road cameras and emergency units are simulated; routes use real Mauritius roads.</p>
+        <p class="body-md">Prototype. Road cameras and emergency units are simulated; routes use real Mauritius roads. Tip: open the civilian view in a second tab while an ambulance drives.</p>
       </div>
     </div>
   </section>
@@ -144,6 +131,27 @@
     </div>
   </section>
 
+  <!-- ===================== Civilian navigation ===================== -->
+  <section class="screen light" id="s-civilian" aria-label="Civilian navigation" hidden>
+    <div class="map" id="cmap"></div>
+
+    <header class="topbar">
+      <button class="button-icon" data-go="start" aria-label="Back"><i data-lucide="arrow-left"></i></button>
+      <span class="topbar__spacer"></span>
+      <button class="button-icon" id="c-sound" aria-pressed="true" aria-label="Voice alerts on"><i data-lucide="volume-2"></i></button>
+    </header>
+
+    <div class="ev-alert" id="c-alert" role="alert" hidden>
+      <div class="ev-alert__icon"><i data-lucide="siren"></i></div>
+      <div class="ev-alert__text">
+        <div class="title-md" id="c-alert-title">2 emergency vehicles approaching</div>
+        <div class="body-md" id="c-alert-sub">Within 1 km behind you. Keep left and give way.</div>
+      </div>
+    </div>
+
+    <div class="sheet" id="c-sheet"></div>
+  </section>
+
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -158,6 +166,7 @@
   <script src="js/bus.js"></script>
   <script src="js/ui.js"></script>
   <script src="js/emergency.js"></script>
+  <script src="js/civilian.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

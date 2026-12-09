@@ -2,18 +2,19 @@
 window.LR = window.LR || {};
 
 LR.app = (() => {
-  const screens = { start: 's-start', login: 's-login', emergency: 's-emergency' };
+  const screens = { start: 's-start', login: 's-login', emergency: 's-emergency', civilian: 's-civilian' };
 
   function go(name) {
     Object.entries(screens).forEach(([k, id]) => { document.getElementById(id).hidden = k !== name; });
-    document.querySelector('meta[name="theme-color"]').content = name === 'start' ? '#F8FAFC' : '#0F172A';
+    document.querySelector('meta[name="theme-color"]').content = name === 'start' || name === 'civilian' ? '#F8FAFC' : '#0F172A';
     if (name === 'emergency') {
       const s = LR.auth.session();
       if (!s) return go('login');
       LR.emergency.open(s);
     }
+    if (name === 'civilian') LR.civilian.open();
     if (name === 'login') renderDemoQr();
-    history.replaceState(null, '', name === 'start' ? location.pathname : `#${name}`);
+    history.replaceState(null, '', name === 'start' ? location.pathname : `${location.search}#${name}`);
     LR.ui.paint();
   }
 
@@ -120,22 +121,10 @@ LR.app = (() => {
     err.hidden = false;
   }
 
-  // ---------- extension test: open Google Maps where an ambulance is heading ----------
-  document.getElementById('test-gmaps').addEventListener('click', () => {
-    const units = [...LR.bus.vehicles.values()].filter((v) => v.line && v.kind !== 'police');
-    if (!units.length) { LR.ui.toast('The emergency units are still starting. Try again in a few seconds.'); return; }
-    const v = units[0];
-    const i = LR.geo.distToLine(v.p, v.line).idx;
-    let m = 0;
-    for (let k = 0; k < i; k++) m += LR.geo.dist(v.line[k], v.line[k + 1]);
-    const p = LR.geo.along(v.line, m + 1500).p;
-    window.open(`https://www.google.com/maps/@${p[0].toFixed(5)},${p[1].toFixed(5)},16z`, '_blank');
-  });
-
   // the simulated emergency units run from the start (the demo crew drives AMB-0147)
   LR.bus.startSimulation('AMB-0147');
 
-  // start where the link points (#emergency, #login)
+  // start where the link points (#emergency, #login, #civilian)
   const first = location.hash.slice(1);
   go(screens[first] ? first : 'start');
 

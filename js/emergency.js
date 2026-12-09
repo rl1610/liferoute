@@ -275,17 +275,17 @@ LR.emergency = (() => {
         <span class="badge badge--accent">${icon('traffic-cone')}<span class="num" id="e-sig-count">${r.signals.filter((j) => j.done).length}/${r.signals.length}</span> signals cleared</span>
         <span class="badge badge--good">${icon('users')}Nearby drivers alerted</span>
       </div>
-      <button class="button-secondary button-with-icon" id="e-gmaps">${icon('map')}Test driver alert in Google Maps</button>
+      <button class="button-secondary button-with-icon" id="e-civ">${icon('car')}Open civilian view on my route</button>
       <div class="button-row">
         <button class="button-secondary button-with-icon" id="e-report2">${icon('triangle-alert')}Report obstruction</button>
         <button class="button-primary button-danger button-with-icon" id="e-end" style="background:#EF4444;color:#fff">${icon('square')}End</button>
       </div>`;
     paint();
     document.getElementById('e-end').onclick = () => stopNav();
-    document.getElementById('e-gmaps').onclick = () => {
-      // open Google Maps about 1.2 km ahead on this route, where drivers should get the alert
-      const p = LR.geo.along(nav.route.line, nav.m + 1200).p;
-      window.open(`https://www.google.com/maps/@${p[0].toFixed(5)},${p[1].toFixed(5)},17z`, '_blank');
+    document.getElementById('e-civ').onclick = () => {
+      // open the civilian view with a car about 1.5 km ahead on this route
+      const p = LR.geo.along(nav.route.line, nav.m + 1500).p;
+      window.open(`${location.pathname}?at=${p[0].toFixed(5)},${p[1].toFixed(5)}#civilian`, '_blank');
     };
     document.getElementById('e-report2').onclick = () => reportObstruction(L.latLng(me));
   }
