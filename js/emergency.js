@@ -19,7 +19,7 @@ LR.emergency = (() => {
       map = LR.ui.map('emap', true);
       layers = {
         cams: L.layerGroup().addTo(map), obs: L.layerGroup().addTo(map), units: L.layerGroup().addTo(map),
-        alt: L.layerGroup().addTo(map), route: L.layerGroup().addTo(map), signals: L.layerGroup().addTo(map),
+        alt: L.layerGroup().addTo(map), route: L.layerGroup().addTo(map), traffic: L.layerGroup().addTo(map), suggest: L.layerGroup().addTo(map), signals: L.layerGroup().addTo(map),
       };
       wire();
       // tap the map to set where the vehicle starts
@@ -27,7 +27,7 @@ LR.emergency = (() => {
       // let the crew look around the map; follow the vehicle again after 8 s
       map.on('dragstart', () => { if (nav) { nav.userPanned = true; clearTimeout(nav.panT); nav.panT = setTimeout(() => { if (nav) nav.userPanned = false; }, 8000); } });
       LR.bus.onStatus(() => { const lb = document.getElementById('e-live'); if (lb && nav) { lb.outerHTML = liveBadge(); paint(); } });
-      LR.ai.onUpdate(() => { drawCameras(); if (!document.getElementById('cam-panel').hidden) renderCameras(); });
+      LR.ai.onUpdate(() => { drawCameras(); drawTraffic(); if (!document.getElementById('cam-panel').hidden) renderCameras(); });
       LR.vision.onUpdate(() => { if (!document.getElementById('cam-panel').hidden) renderCameras(); });
       LR.vision.refresh();
       LR.bus.onChange(drawUnits);
@@ -189,9 +189,9 @@ LR.emergency = (() => {
     });
     const r = routes[chosen];
     if (!r) return;
-    // priority corridor: outlined teal line
-    L.polyline(r.line, { color: '#14B8A6', weight: 11, opacity: 0.9 }).addTo(layers.route);
-    L.polyline(r.line, { color: '#0F172A', weight: 4, opacity: 1 }).addTo(layers.route);
+    // priority corridor: outlined teal line, with live traffic inside it
+    L.polyline(r.line, { color: '#14B8A6', weight: 12, opacity: 0.9 }).addTo(layers.route);
+    drawTraffic();
     r.signals.forEach((j) => {
       j.marker = L.marker(j.p, { icon: divIcon('mk--sig', icon('traffic-cone'), 22) })
         .bindPopup(`<b>Junction ${j.id}</b><br>Signal priority will be requested on approach`)
@@ -199,6 +199,32 @@ LR.emergency = (() => {
     });
     paint();
   }
+
+  /** Live traffic along the active route, coloured like a traffic map (from the road cameras). */
+  const TRAFFIC_COLOURS = ['#22C55E', '#EAB308', '#F97316', '#EF4444'];
+  function trafficRuns(line) {
+    const runs = [];
+    let cur = null;
+    for (let i = 0; i < line.length; i++) {
+      const lv = LR.ai.factorAt(line[i]).level ?? 0;
+      if (!cur || cur.lv !== lv) { if (cur) cur.pts.push(line[i]); cur = { lv, pts: [line[i]] }; runs.push(cur); }
+      else cur.pts.push(line[i]);
+    }
+    return runs.filter((r) => r.pts.length > 1);
+  }
+  function drawTraffic() {
+    if (!map || !layers.traffic) return;
+    layers.traffic.clearLayers();
+    const r = nav ? nav.route : routes[chosen];
+    if (!r) return;
+    const from = nav ? Math.max(0, LR.geo.distToLine(me, r.line).idx) : 0;
+    L.polyline(r.line.slice(0, from + 1), { color: '#0F172A', weight: 5, opacity: 1 }).addTo(layers.traffic);
+    trafficRuns(r.line.slice(from)).forEach((run) => {
+      L.polyline(run.pts, { color: TRAFFIC_COLOURS[run.lv], weight: 5, opacity: 1 }).addTo(layers.traffic);
+    });
+  }
+  const trafficLegend = () => `<div class="traffic-legend body-md muted">Traffic on route:
+    ${['Free', 'Moderate', 'Heavy', 'Severe'].map((t, i) => `<span><i style="background:${TRAFFIC_COLOURS[i]}"></i>${t}</span>`).join('')}</div>`;
 
   // ---------- destination ----------
   function showPick() {
@@ -265,6 +291,7 @@ LR.emergency = (() => {
           <span class="body-lg muted num">${fmtDist(r.distance)}</span></div>
       </div>
       ${LR.ui.congestionBar(r.levels)}
+      ${trafficLegend()}
       <div class="badges">
         ${saved > 60 ? `<span class="badge badge--good">${icon('zap')}<span class="num">${fmtMin(saved)} min</span> saved with priority</span>` : ''}
         ${avoided.size ? `<span class="badge badge--accent">${icon('octagon-x')}Avoids ${avoided.size} obstructed road${avoided.size > 1 ? 's' : ''}</span>` : ''}
@@ -303,7 +330,7 @@ LR.emergency = (() => {
   function startNav() {
     LR.ui.unlockAudio();
     const r = routes[chosen];
-    nav = { m: 0, last: performance.now(), stepIdx: 0, lastCheck: 0, lastTraffic: Date.now(), warned: new Set(), gps: gpsMode };
+    nav = { m: 0, last: performance.now(), stepIdx: 0, lastCheck: 0, lastTraffic: Date.now(), startedAt: Date.now(), warned: new Set(), gps: gpsMode };
     setNavRoute(r);
     LR.ui.keepAwake(true);
     layers.alt.clearLayers();
@@ -327,10 +354,8 @@ LR.emergency = (() => {
         ${liveBadge()}
         <span class="badge">${icon(nav.gps ? 'locate-fixed' : 'play')}${nav.gps ? 'Live GPS' : 'Demo drive'}</span>
       </div>
-      <div class="button-row">
-        <button class="button-secondary button-with-icon" id="e-gm">${icon('map')}Test driver alert on Google Maps</button>
-        <button class="button-secondary button-with-icon" id="e-civ">${icon('share-2')}Send link to a driver</button>
-      </div>
+      <div id="e-suggest"></div>
+      ${trafficLegend()}
       <button class="button-secondary button-with-icon" id="e-jam">${icon('cctv')}Demo: camera sees a jam ahead</button>
       <div class="button-row">
         <button class="button-secondary button-with-icon" id="e-report2">${icon('triangle-alert')}Report obstruction</button>
@@ -338,8 +363,7 @@ LR.emergency = (() => {
       </div>`;
     paint();
     document.getElementById('e-end').onclick = () => stopNav();
-    document.getElementById('e-civ').onclick = shareDriverLink;
-    document.getElementById('e-gm').onclick = () => window.open(driverTestUrl(), '_blank');
+    renderSuggestion();
     document.getElementById('e-report2').onclick = () => reportObstruction(L.latLng(me));
     document.getElementById('e-jam').onclick = demoJamAhead;
   }
@@ -347,31 +371,6 @@ LR.emergency = (() => {
   function liveBadge() {
     const on = LR.bus.online() && session.token;
     return `<span class="badge ${on ? 'badge--good' : ''}" id="e-live">${icon(on ? 'radio-tower' : 'wifi-off')}${on ? 'Live: drivers ahead are alerted' : session.token ? 'Connecting…' : 'Offline: not shared'}</span>`;
-  }
-
-  /**
-   * A Google Maps directions link along this vehicle's route ahead (from ~1.5 km
-   * to ~5 km ahead). A driver with the LifeRoute extension who opens it has a
-   * route that overlaps the ambulance's, so the extension alerts them.
-   */
-  function driverTestUrl() {
-    const total = nav.total;
-    const a = LR.geo.along(nav.route.line, Math.min(nav.m + 1500, total - 400)).p;
-    const b = LR.geo.along(nav.route.line, Math.min(nav.m + 5000, total - 50)).p;
-    return LR.app.gmapsDir(a, b);
-  }
-
-  async function shareDriverLink() {
-    const url = driverTestUrl();
-    const text = 'LifeRoute test: open this in Chrome with the LifeRoute extension. Google Maps will warn you when my ambulance uses your route.';
-    try {
-      if (navigator.share) { await navigator.share({ title: 'LifeRoute driver alert test', text, url }); return; }
-      await navigator.clipboard.writeText(url);
-      toast('Google Maps link copied. Send it to a driver who has the extension.');
-    } catch (e) {
-      if (e && e.name === 'AbortError') return;
-      window.prompt('Copy this link and send it to the driver:', url);
-    }
   }
 
   // ---------- re-routing on camera-detected congestion ----------
@@ -392,56 +391,121 @@ LR.emergency = (() => {
     return out.sort((a, b) => a.along - b.along);
   }
 
-  /** If a camera ahead sees heavy traffic, look for a faster way round it. */
+  /**
+   * Look for a faster route while driving:
+   *  - straight away when a camera ahead sees heavy traffic (with detours around it);
+   *  - otherwise every 30 s, in case traffic changed elsewhere.
+   * A faster route is suggested to the crew (map + voice); they choose to take it or not.
+   */
   async function checkTraffic() {
-    if (!nav || nav.checking) return;
+    if (!nav || nav.checking || nav.suggest || nav.demoBusy) return;
     const jam = camerasAhead().find(({ c }) => LR.ai.camera(c.id).level >= 2 && !nav.warned.has(c.id));
-    if (!jam) return;
+    if (!jam && Date.now() - (nav.lastGeneral || nav.startedAt || 0) < 30000) return;
     nav.checking = true;
-    nav.warned.add(jam.c.id);
-    const s = LR.ai.camera(jam.c.id);
-    const lv = LR.ai.LEVELS[s.level].label.toLowerCase();
+    if (jam) nav.warned.add(jam.c.id); else nav.lastGeneral = Date.now();
     try {
-      const fresh = await LR.routing.plan(me, dest.p, { emergency: true, around: [jam.c.lat, jam.c.lng] });
+      const fresh = await LR.routing.plan(me, dest.p, { emergency: true, ...(jam ? { around: [jam.c.lat, jam.c.lng] } : {}) });
       if (!nav) return;
-      const avoids = (r) => LR.geo.distToLine([jam.c.lat, jam.c.lng], r.line).d > CAM_NEAR;
-      const through = fresh.find((r) => !avoids(r));
-      const around = fresh.find((r) => avoids(r) && !r.blocked.length);
-      const remaining = nav.route.eta * Math.max(0, 1 - nav.m / nav.total);
-      const current = through ? through.eta : remaining;
-      if (around && around.eta + 20 < current) {
-        const saved = Math.max(1, Math.round((current - around.eta) / 60));
-        routes = [around, ...fresh.filter((r) => r !== around)]; chosen = 0;
-        drawRoutes();
-        setNavRoute(around);
-        layers.alt.clearLayers();
-        LR.ui.speak(`Camera ${jam.c.id.replace('CAM-', '')} shows ${lv} traffic ahead. Re-routing around it, about ${saved} minute${saved === 1 ? '' : 's'} faster than going through the jam.`, true);
-        toast(`${jam.c.id}: ${lv} traffic ahead · re-routed, ${saved} min faster than through the jam`);
-        renderNavSheet();
-      } else {
-        LR.ui.speak(`Camera ${jam.c.id.replace('CAM-', '')} shows ${lv} traffic ahead. Your route is still the fastest. Signal priority stays on.`, true);
-        toast(`${jam.c.id}: ${lv} traffic ahead · current route is still the fastest`);
+      const rest = nav.route.line.slice(LR.geo.distToLine(me, nav.route.line).idx);
+      const same = (r) => LR.geo.overlap(r.line, rest, 40) > 0.85;
+      const avoids = (r) => !jam || LR.geo.distToLine([jam.c.lat, jam.c.lng], r.line).d > CAM_NEAR;
+      const rescored = () => LR.routing.score({ ...nav.route, line: rest, segDur: nav.route.segDur.slice(LR.geo.distToLine(me, nav.route.line).idx) }, true).eta;
+      // the route I am on (through the jam, if there is one) vs the fastest other route
+      const current = fresh.find(same) || (jam && fresh.find((r) => !avoids(r)));
+      const currentEta = current ? current.eta : rescored();
+      const better = fresh.find((r) => r !== current && !same(r) && !r.blocked.length);
+      nav.lastGeneral = Date.now();
+      const lv = jam ? LR.ai.LEVELS[LR.ai.camera(jam.c.id).level].label.toLowerCase() : null;
+      const where = jam ? `${lv[0].toUpperCase()}${lv.slice(1)} traffic at ${jam.c.name} (${jam.c.id})` : 'Traffic on your route has changed';
+      if (better && better.eta + 45 < currentEta) {
+        const saved = Math.max(1, Math.round((currentEta - better.eta) / 60));
+        nav.suggest = { route: better, saved, where, until: Date.now() + 45000 };
+        L.polyline(better.line, { color: '#0F172A', weight: 10, opacity: 0.9 }).addTo(layers.suggest);
+        L.polyline(better.line, { color: '#22C55E', weight: 6, opacity: 1, dashArray: '12 8' }).addTo(layers.suggest);
+        LR.ui.speak(`${jam ? `Camera ${jam.c.id.replace('CAM-', '')} shows ${lv} traffic ahead. ` : ''}A faster route is available, saving about ${saved} minute${saved === 1 ? '' : 's'}. Tap take faster route to switch.`, true);
+        renderSuggestion();
+      } else if (jam) {
+        LR.ui.speak(`Camera ${jam.c.id.replace('CAM-', '')} shows ${lv} traffic ahead. No faster route; stay on this route. Signal priority stays on.`, true);
+        toast(`${where} · no faster route, keep going`);
       }
     } catch { /* keep current route */ }
     finally { if (nav) nav.checking = false; }
   }
 
-  /** Demo: make the next camera on the route show a traffic jam. */
-  function demoJamAhead() {
+  /** The suggestion card in the navigation sheet. */
+  function renderSuggestion() {
+    const box = document.getElementById('e-suggest');
+    if (!box) return;
+    const sg = nav && nav.suggest;
+    if (!sg) { box.innerHTML = ''; return; }
+    box.innerHTML = `
+      <div class="suggest">
+        <div class="suggest__head">${icon('git-branch')}<div><div class="label-lg">Faster route available · saves ${sg.saved} min</div>
+          <div class="body-md muted">${esc(sg.where)}. New route shown in green.</div></div></div>
+        <div class="button-row">
+          <button class="button-primary button-with-icon" id="e-take">${icon('check')}Take faster route</button>
+          <button class="button-secondary" id="e-keep">Keep my route</button>
+        </div>
+      </div>`;
+    paint();
+    document.getElementById('e-take').onclick = () => {
+      const r = sg.route;
+      nav.suggest = null; layers.suggest.clearLayers();
+      routes = [r]; chosen = 0;
+      setNavRoute(r);
+      drawRoutes();
+      LR.ui.speak(`Route changed. ${fmtMin(r.eta)} minutes to ${dest.name}.`, true);
+      renderNavSheet();
+    };
+    document.getElementById('e-keep').onclick = dismissSuggestion;
+  }
+  function dismissSuggestion() {
     if (!nav) return;
-    let next = camerasAhead().find((x) => x.along > 1500);
-    if (!next) {
-      // no camera far enough ahead: move the nearest camera onto the road 2.5 km ahead
+    nav.suggest = null; layers.suggest.clearLayers();
+    nav.lastGeneral = Date.now();
+    renderSuggestion();
+  }
+
+  /**
+   * Demo: put a traffic jam on a camera ahead. It picks the camera where a jam
+   * would change the best route (so the suggestion can be shown), then that
+   * camera's footage switches to a real jam photo, analysed by both AIs.
+   */
+  async function demoJamAhead() {
+    if (!nav || nav.demoBusy) return;
+    nav.demoBusy = true;
+    const btn = document.getElementById('e-jam');
+    if (btn) btn.disabled = true;
+    toast('Demo: choosing a camera on your route…');
+    const cands = camerasAhead().filter((x) => x.along > 1500).slice(0, 4);
+    let best = null;
+    for (const { c } of cands) {
+      const prev = LR.vision.results[c.id];
+      LR.ai.setVision(c.id, { score: 1, count: 30, oracle: { congestion: 'severe' } });   // what-if only
+      try {
+        const fr = await LR.routing.plan(me, dest.p, { emergency: true, around: [c.lat, c.lng] });
+        const avoids = (r) => LR.geo.distToLine([c.lat, c.lng], r.line).d > CAM_NEAR;
+        const thr = fr.find((r) => !avoids(r)), ar = fr.find((r) => avoids(r) && !r.blocked.length);
+        const gain = thr && ar ? thr.eta - ar.eta : -Infinity;
+        if (!best || gain > best.gain) best = { c, gain };
+      } catch { /* try the next camera */ }
+      finally { LR.ai.setVision(c.id, prev || null); }
+      if (!nav) return;
+    }
+    let cam = best && best.c;
+    if (!cam) {
+      // no camera on the route ahead: move the nearest camera onto the road 2.5 km ahead
       const p = LR.geo.along(nav.route.line, nav.m + 2500).p;
-      const cam = LR.data.cameras.slice().sort((a, b) => LR.geo.dist(p, [a.lat, a.lng]) - LR.geo.dist(p, [b.lat, b.lng]))[0];
+      cam = LR.data.cameras.slice().sort((a, b) => LR.geo.dist(p, [a.lat, a.lng]) - LR.geo.dist(p, [b.lat, b.lng]))[0];
       cam.lat = p[0]; cam.lng = p[1];
       drawCameras();
-      next = { c: cam };
     }
-    nav.warned.delete(next.c.id);
-    toast(`${next.c.id} now shows heavy traffic footage · analysing…`);
-    LR.vision.setFootage(next.c.id, 'highway-jam');
+    nav.warned.delete(cam.id);
+    toast(`${cam.id} now shows a traffic jam · analysing the footage…`);
+    LR.vision.setFootage(cam.id, 'highway-jam');
     nav.lastTraffic = 0;
+    nav.demoBusy = false;
+    if (btn) btn.disabled = false;
   }
 
   function drive(now) {
@@ -465,7 +529,12 @@ LR.emergency = (() => {
       const lb = document.getElementById('e-live');
       if (lb) { lb.outerHTML = liveBadge(); paint(); }
     }
-    if (Date.now() - nav.lastTraffic > 6000) { nav.lastTraffic = Date.now(); checkTraffic(); }
+    if (Date.now() - nav.lastTraffic > 6000) {
+      nav.lastTraffic = Date.now();
+      if (nav.suggest && Date.now() > nav.suggest.until) dismissSuggestion();   // no answer: keep the route
+      checkTraffic();
+      drawTraffic();
+    }
     if (nav.gps ? LR.geo.dist(me, dest.p) < 40 : a.done) { arrive(); return; }
     requestAnimationFrame(drive);
   }

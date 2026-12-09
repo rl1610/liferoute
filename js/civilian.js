@@ -1,29 +1,32 @@
 /*
- * Civilian driver interface (light mode).
+ * Civilian driver interface (light mode): turn-by-turn navigation on
+ * OpenStreetMap, in the browser, nothing to install.
  *
- * Privacy: civilians never see exact emergency-vehicle positions, routes to
- * their destinations, or any police vehicle on the map. They only get the
- * number of vehicles approaching, a rough distance and direction, and the
- * short stretch of road nearby that should be kept clear.
+ * When an emergency vehicle sets off, every driver whose route it will use is
+ * alerted (banner + voice) and sees it approaching on the map, with the
+ * stretch of road to keep clear, and a route that avoids it if there is one.
+ * Privacy: police vehicles are never shown; destinations and unit IDs are
+ * never sent to drivers, only each vehicle's next few km.
  */
 window.LR = window.LR || {};
 
 LR.civilian = (() => {
   const { icon, paint, fmtMin, fmtDist, esc, divIcon, toast } = LR.ui;
-  const WARN_M = 2500, CRITICAL_M = 700, CORRIDOR_M = 70;
+  const WARN_M = 2500, CRITICAL_M = 700, CORRIDOR_M = 70, ROUTE_WARN_M = 8000, SHOW_M = 8000;
   let map, me, meMarker, destMarker, layers = {};
   let route = null, alt = null, dest = null, nav = null;
-  let sound = true, voiceReady = false, lastSpoken = { count: 0, level: 0, ts: 0 };
+  let sound = true, voiceReady = false, lastSpoken = { count: 0, level: 0, ts: 0 }, lastAlertSpeech = 0;
   let startName = 'Pailles (near the M1)';
   let started = false;
   let gpsStop = null, gpsMode = false;
-  const testLink = new URLSearchParams(location.search).get('test') === 'path';
+  const testLink = false;
+  const evMarkers = new Map();   // vehicle id -> Leaflet marker
   const sheet = () => document.getElementById('c-sheet');
 
   function open() {
     if (!map) {
       map = LR.ui.map('cmap', false);
-      layers = { route: L.layerGroup().addTo(map), alt: L.layerGroup().addTo(map), zones: L.layerGroup().addTo(map), obs: L.layerGroup().addTo(map) };
+      layers = { route: L.layerGroup().addTo(map), alt: L.layerGroup().addTo(map), zones: L.layerGroup().addTo(map), obs: L.layerGroup().addTo(map), evs: L.layerGroup().addTo(map) };
       document.getElementById('c-sound').addEventListener('click', (e) => {
         sound = !sound;
         e.currentTarget.setAttribute('aria-pressed', String(sound));
@@ -36,7 +39,8 @@ LR.civilian = (() => {
       LR.bus.onChange(updateLive);
       LR.bus.onStatus(updateLive);
       setInterval(checkEmergency, 1000);
-      map.on('dragstart', () => { follow = false; });
+      let followT = null;
+      map.on('dragstart', () => { follow = false; clearTimeout(followT); followT = setTimeout(() => { follow = true; }, 10000); });
     }
     me = me || [-20.1950, 57.4935];   // default: Pailles, near the M1 into Port Louis
     // opened from the emergency view: start on the ambulance's route
@@ -80,7 +84,7 @@ LR.civilian = (() => {
           <button class="chip" id="c-gps">${icon('locate-fixed')}My GPS location</button>
           ${LR.data.starts.map((st) => `<button class="chip" data-start="${st.id}">${icon('map-pin')}${esc(st.name)}</button>`).join('')}
         </div>
-        <button class="button-secondary button-with-icon" id="c-path">${icon('siren')}Test: put me in an ambulance's path</button>
+        <button class="button-secondary button-with-icon" id="c-path">${icon('siren')}Demo: put my car on an ambulance's route</button>
         ${gpsMode ? '' : `<button class="button-secondary button-with-icon" id="c-gps2">${icon('locate-fixed')}Drive for real: follow my GPS</button>`}
         <h2 class="title-md">Where are you going?</h2>
         <label class="input-field-icon">${icon('search')}<input id="c-q" placeholder="Search a place in Mauritius" autocomplete="off"></label>
@@ -149,7 +153,7 @@ LR.civilian = (() => {
       if (first) { first = false; gpsMode = true; follow = true; setStart(p, 'My GPS location', true); return; }
       me = p;
       drawMe();
-      if (follow) map.panTo(me, { animate: false });
+      if (follow && !framed) map.panTo(me, { animate: false });
       if (nav && nav.gps) {
         const hit = LR.geo.distToLine(me, route.line);
         if (hit.d <= 70) nav.m = nav.cum[hit.idx] + LR.geo.dist(route.line[hit.idx], me);   // progress only while on the route
@@ -268,23 +272,74 @@ LR.civilian = (() => {
     if (!map) return;
     approaching = [];
     corridors = [];
-    const ahead = route ? route.line.slice(LR.geo.distToLine(me, route.line).idx, LR.geo.distToLine(me, route.line).idx + 120) : null;
+    const myIdx0 = route ? LR.geo.distToLine(me, route.line).idx : 0;
+    const ahead = route ? route.line.slice(myIdx0, myIdx0 + 400) : null;
     LR.bus.vehicles.forEach((v) => {
+      if (v.kind === 'police' || !v.line || v.line.length < 2) return;
       const d = LR.geo.dist(me, v.p);
-      if (d > WARN_M || !v.line || v.line.length < 2) return;
-      // is the vehicle heading my way? (my position, or my next stretch of road, lies on its route ahead of it)
-      const onPath = LR.geo.distToLine(me, v.line).d < CORRIDOR_M;
-      const crosses = ahead && LR.geo.overlap(ahead, v.line, CORRIDOR_M) > 0.05;
-      if (!onPath && !crosses) return;
-      const myIdx = LR.geo.distToLine(me, v.line).idx;
-      const itsIdx = LR.geo.distToLine(v.p, v.line).idx;
-      if (onPath && itsIdx > myIdx + 2) return;          // it has already passed me
-      approaching.push({ v, d, rel: relative(v) });
-      corridors.push(v.line);
+      if (d > ROUTE_WARN_M) return;
+      // only the part of its route still in front of it
+      const from = v.line.slice(LR.geo.distToLine(v.p, v.line).idx);
+      const its = [v.p];
+      for (let k = 1, acc = 0; k < from.length && acc < 8000; k++) { acc += LR.geo.dist(from[k - 1], from[k]); its.push(from[k]); }
+      if (its.length < 2) return;
+      // will it pass me? (I am on its route ahead of it)
+      const onPath = d < WARN_M && LR.geo.distToLine(me, its).d < CORRIDOR_M;
+      // will it use part of my route ahead?
+      const shared = ahead ? sharedLength(its, ahead) : 0;
+      if (!onPath && shared < 150) return;
+      approaching.push({ v, d, rel: relative(v), kind: onPath ? 'approaching' : 'route', shared });
+      corridors.push(its);
     });
     drawZones();
+    drawVehicles();
+    frameAlert();
     updateAlert();
     renderReroute();
+  }
+
+  /** Metres of `line` that run along `other` (within the corridor width). */
+  function sharedLength(line, other) {
+    let len = 0, prev = false;
+    for (let i = 0; i < line.length; i += 1) {
+      const on = LR.geo.distToLine(line[i], other).d < CORRIDOR_M;
+      if (on && prev) len += LR.geo.dist(line[i - 1], line[i]);
+      prev = on;
+    }
+    return len;
+  }
+
+  /** While an alert is on, keep my car and the nearest emergency vehicle both in view. */
+  let framed = false;
+  function frameAlert() {
+    if (!follow) return;
+    const near = approaching.filter((a) => a.v.kind !== 'police').sort((a, b) => a.d - b.d)[0];
+    if (near) {
+      const top = 250, bottom = (sheet().offsetHeight || 200) + 20;
+      map.fitBounds(L.latLngBounds([me, near.v.p]), { paddingTopLeft: [40, top], paddingBottomRight: [40, bottom], maxZoom: 17, animate: true });
+      framed = true;
+    } else if (framed) {
+      framed = false;
+      if (nav) map.setView(me, 17); else showAboveSheet(15);
+    }
+  }
+
+  /** Emergency vehicles near me on the map (never police), moving live. */
+  function drawVehicles() {
+    const seen = new Set();
+    LR.bus.vehicles.forEach((v) => {
+      if (v.kind === 'police' || !v.p || LR.geo.dist(me, v.p) > SHOW_M) return;
+      seen.add(v.id);
+      let mk = evMarkers.get(v.id);
+      if (!mk) {
+        mk = L.marker(v.p, { icon: divIcon(`mk--ev ${v.kind}`, icon(LR.ui.kindIcon[v.kind] || 'siren'), 34), zIndexOffset: 1000, keyboard: false })
+          .bindTooltip(v.kind === 'fire' ? 'Fire engine on an emergency' : 'Ambulance on an emergency', { direction: 'top' })
+          .addTo(layers.evs);
+        evMarkers.set(v.id, mk);
+        paint();
+      } else mk.setLatLng(v.p);
+    });
+    evMarkers.forEach((mk, id) => { if (!seen.has(id)) { mk.remove(); evMarkers.delete(id); } });
   }
 
   function relative(v) {
@@ -301,9 +356,13 @@ LR.civilian = (() => {
     layers.zones.clearLayers();
     approaching.forEach(({ v }) => {
       if (v.kind === 'police') return;   // police movements are never drawn for civilians
-      const i = LR.geo.distToLine(me, v.line).idx;
-      const near = v.line.slice(Math.max(0, i - 60), i + 25);
-      if (near.length > 1) L.polyline(near, { color: '#EF4444', weight: 9, opacity: 0.35 }).addTo(layers.zones);
+      const its = v.line.slice(LR.geo.distToLine(v.p, v.line).idx);
+      let acc = 0; const near = [its[0]];
+      for (let k = 1; k < its.length && acc < 4000; k++) { acc += LR.geo.dist(its[k - 1], its[k]); near.push(its[k]); }
+      if (near.length > 1) {
+        L.polyline(near, { color: '#EF4444', weight: 10, opacity: 0.25 }).addTo(layers.zones);
+        L.polyline(near, { color: '#EF4444', weight: 3, opacity: 0.9, dashArray: '6 8' }).addTo(layers.zones);
+      }
     });
   }
 
@@ -316,24 +375,30 @@ LR.civilian = (() => {
     }
     const n = approaching.length;
     const nearest = Math.min(...approaching.map((a) => a.d));
-    const level = nearest < CRITICAL_M ? 2 : 1;
-    const rel = approaching.sort((a, b) => a.d - b.d)[0].rel;
+    const first = approaching.sort((a, b) => (a.kind === 'approaching' ? 0 : 1) - (b.kind === 'approaching' ? 0 : 1) || a.d - b.d)[0];
+    const onlyRoute = first.kind === 'route';
+    const level = !onlyRoute && nearest < CRITICAL_M ? 2 : 1;
+    const rel = first.rel;
     const band = nearest < 400 ? 'Very close' : nearest < 1000 ? 'Within 1 km' : `About ${Math.round(nearest / 500) / 2} km`;
     const word = n === 1 ? 'emergency vehicle' : 'emergency vehicles';
-    const advice = level === 2 ? 'Keep left, slow down and give way.' : 'Be ready to keep left and give way.';
+    const advice = level === 2 ? 'Keep left, slow down and give way.' : onlyRoute ? (alt ? 'Take the suggested route to keep the way clear.' : 'Be ready to keep left and give way.') : 'Be ready to keep left and give way.';
     box.hidden = false;
     box.classList.toggle('is-warning', level === 1);
     box.classList.toggle('is-pulse', level === 2);
-    document.getElementById('c-alert-title').textContent = `${n} ${word} approaching`;
+    document.getElementById('c-alert-title').textContent = onlyRoute ? `${n} ${word} will use your route` : `${n} ${word} approaching`;
     document.getElementById('c-alert-sub').textContent = `${band}${rel === 'nearby' ? '' : ` ${rel}`}. ${advice}`;
     // speak when the number or the urgency changes, and remind every 25 s
     if (!voiceReady && n !== lastSpoken.count) { toast('Turn on voice alerts to hear this warning'); lastSpoken = { count: n, level, ts: Date.now() }; }
-    if (voiceReady && sound && (n !== lastSpoken.count || level > lastSpoken.level || Date.now() - lastSpoken.ts > 25000)) {
+    if (voiceReady && sound && (n !== lastSpoken.count || level > lastSpoken.level || first.kind !== lastSpoken.kind
+        || Date.now() - lastSpoken.ts > (onlyRoute ? 60000 : 25000))) {
       const nWord = ['', 'One', 'Two', 'Three', 'Four', 'Five'][n] || String(n);
       const km = Math.round(nearest / 500) / 2;
       const dist = nearest < 1000 ? `about ${Math.round(nearest / 100) * 100} metres` : `about ${km} kilometre${km === 1 ? '' : 's'}`;
-      LR.ui.speak(`Attention. ${nWord} ${word} approaching, ${dist} ${rel === 'nearby' ? 'away' : rel}. ${advice}`, level === 2);
-      lastSpoken = { count: n, level, ts: Date.now() };
+      LR.ui.speak(onlyRoute
+        ? `Attention. ${nWord} ${word} will use your route, ${dist} away. ${advice}`
+        : `Attention. ${nWord} ${word} approaching, ${dist} ${rel === 'nearby' ? 'away' : rel}. ${advice}`, level === 2);
+      lastAlertSpeech = Date.now();
+      lastSpoken = { count: n, level, ts: Date.now(), kind: first.kind };
     }
   }
 
@@ -386,7 +451,7 @@ LR.civilian = (() => {
     LR.ui.keepAwake(true);
     document.getElementById('s-civilian').classList.add('navigating');
     document.getElementById('c-banner').hidden = false;
-    map.setView(me, 16);
+    map.setView(me, 17);
     renderNavSheet();
     if (voiceReady && sound) LR.ui.speak(`Navigation started. ${fmtMin(route.eta)} minutes to ${dest.name}.`);
     requestAnimationFrame(drive);
@@ -432,11 +497,28 @@ LR.civilian = (() => {
     }
     document.getElementById('c-turn').textContent = LR.ui.stepText(next);
     document.getElementById('c-turn-dist').textContent = `in ${fmtDist(distTo)}`;
+    guide(next, distTo);
     const ic = document.getElementById('c-turn-icon');
     const want = LR.ui.stepIcon(next);
     if (ic && ic.getAttribute('data-lucide') !== want) {
       ic.outerHTML = `<i data-lucide="${want}" id="c-turn-icon"></i>`;
       paint();
+    }
+  }
+
+  /** Spoken turn-by-turn guidance, like a satnav: once ~300 m before a turn, and again at the turn. */
+  function guide(step, distTo) {
+    if (!voiceReady || !sound || !step || Date.now() - lastAlertSpeech < 6000) return;
+    const key = `${step.location || ''}${step.name || ''}${step.maneuver?.type || ''}${route.steps.indexOf(step)}`;
+    nav.said = nav.said || {};
+    const text = LR.ui.stepText(step);
+    if (distTo < 330 && distTo > 120 && !nav.said[`${key}:far`]) {
+      nav.said[`${key}:far`] = true;
+      LR.ui.speak(`In ${Math.floor(distTo / 50) * 50} metres, ${text.charAt(0).toLowerCase()}${text.slice(1)}.`);
+    } else if (distTo <= 60 && !nav.said[`${key}:now`]) {
+      nav.said[`${key}:now`] = true;
+      nav.said[`${key}:far`] = true;
+      LR.ui.speak(`${text}.`);
     }
   }
 
@@ -453,7 +535,7 @@ LR.civilian = (() => {
       me = a0.p;
       nav.heading = LR.geo.bearing(a0.p, b0.p);
       drawMe();
-      if (follow) map.panTo(me, { animate: false });
+      if (follow && !framed) map.panTo(me, { animate: false });
     }
     const a = LR.geo.along(route.line, nav.m);
     updateBanner();
