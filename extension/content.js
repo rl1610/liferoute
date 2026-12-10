@@ -109,11 +109,15 @@
     });
   }
 
-  /** Where the driver is: phone/laptop GPS if allowed, else the start of the route, else the map centre. */
+  /**
+   * Where the driver is: their real location (if it is on or near their route),
+   * else the start of their directions. Never the place they are looking at on
+   * the map: that is not where they are.
+   */
   function driverPosition() {
     if (gps && (!myRoute || nearest(gps, myRoute).d < 3000)) return gps;
     if (myRoute) return myRoute[0];
-    return mapCentre();
+    return null;
   }
   // the driver's real location (the browser asks once for Google Maps)
   try {
@@ -153,6 +157,7 @@
     const on = live.ok && Date.now() - live.ts < 10000;
     const n = live.vehicles.length;
     el.textContent = !on ? 'LifeRoute · connecting…'
+      : !driverPosition() ? 'LifeRoute · get directions (or allow location) to receive alerts'
       : routeState === 'ok' ? `LifeRoute · checking your route · ${n} emergency vehicle${n === 1 ? '' : 's'} on duty`
       : routeState === 'loading' ? 'LifeRoute · reading your route…'
       : `LifeRoute alerts on · ${n} emergency vehicle${n === 1 ? '' : 's'} on duty`;
@@ -516,6 +521,7 @@
   // a vehicle that concerns the driver stays on the alert and the map until it has gone past
   const tracked = new Map();   // vehicle id -> { v, r, seen }
   const passedIds = new Map(); // vehicle id -> time it went past me
+  let lastTrip = '', lastRouteKey = '', lastMe = null;
   let passedUntil = 0;
   function passed(v) {
     const word = kindWord(v, 1);
@@ -537,7 +543,14 @@
     status();
     if (Date.now() < demoUntil) return;          // a demo alert from the pop-up is showing
     const me = driverPosition();
-    if (!me) return;
+    // a new trip (other directions, or the driver is somewhere else): start again, no old alerts
+    const trip = `${routeKey}|${me ? me.map((x) => x.toFixed(2)).join(',') : ''}`;
+    if (trip !== lastTrip) {
+      const moved = lastMe && me ? dist(lastMe, me) : Infinity;
+      if (routeKey !== lastRouteKey || moved > 1000) { tracked.clear(); spokenAt.clear(); passedIds.clear(); lastHits = []; hide(); }
+      lastTrip = trip; lastRouteKey = routeKey; lastMe = me;
+    }
+    if (!me) { if (tracked.size) { tracked.clear(); hide(); } return; }
     const now = Date.now();
     const fresh = live.ok && now - live.ts < 10000;   // connection hiccup: keep showing what we have
     if (fresh) live.vehicles.forEach((v) => {
@@ -557,7 +570,13 @@
       }
       if (r) tracked.set(v.id, { v, r, seen: now, live: now, tick: now, pass: was ? was.pass : 0 });
       else if (was) {
-        // the prediction wobbled: keep it on the map, counting down from the last estimate
+        // the prediction wobbled: keep it on the map, counting down from the last estimate…
+        const straight = dist(me, v.p);
+        // …unless it is clearly not coming: much further away than when it was last coming, or "very close" but far
+        if (straight > (was.r.straight || 0) + 1500 || (was.r.critical && straight > 1500)) {
+          tracked.delete(v.id); spokenAt.delete(v.id);
+          return;
+        }
         was.v = v; was.live = now;
         was.r = { ...was.r, eta: Math.max(0, was.r.eta - (now - was.tick) / 1000) };
         was.tick = now;
