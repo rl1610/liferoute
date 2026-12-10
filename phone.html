@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>LifeRoute alerts on your phone</title>
+  <meta name="description" content="Free spoken alerts on your Android phone when an emergency vehicle will reach you. No app to install.">
+  <meta name="theme-color" content="#F8FAFC">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/phone.css">
+</head>
+<body class="light">
+
+  <!-- ===================== Setup ===================== -->
+  <main class="ph" id="v-setup">
+    <header class="ph__head">
+      <span class="brand__mark" aria-hidden="true"><i data-lucide="route"></i></span>
+      <div>
+        <h1 class="title-lg">LifeRoute alerts</h1>
+        <p class="body-md muted">Free, on your Android phone, no app to install.</p>
+      </div>
+    </header>
+
+    <p class="body-lg">Your phone speaks up when an ambulance or fire engine is going to reach you on your way, even when Chrome is closed. Keep using Google Maps as usual.</p>
+
+    <section class="card ph__step" id="s1">
+      <div class="ph__num">1</div>
+      <div class="ph__body">
+        <h2 class="title-md">Turn on alerts</h2>
+        <div id="s1-body"></div>
+      </div>
+    </section>
+
+    <section class="card ph__step" id="s2">
+      <div class="ph__num">2</div>
+      <div class="ph__body">
+        <h2 class="title-md">Make the alert speak</h2>
+        <p class="body-md">Set LifeRoute's notification sound to our voice message. Then, with Chrome closed, your phone says <i>"Attention. An emergency vehicle is coming your way. Keep left, and give way."</i></p>
+        <div class="button-row">
+          <a class="button-secondary button-with-icon" href="audio/liferoute-alert.wav" download="LifeRoute alert.wav"><i data-lucide="download"></i>Download the voice</a>
+          <button class="button-secondary button-with-icon" id="play-voice"><i data-lucide="volume-2"></i>Listen</button>
+        </div>
+        <details class="how">
+          <summary class="label-lg">How to set it as the sound (1 minute)</summary>
+          <ol class="body-md">
+            <li>Turn alerts on (step 1) and download the voice.</li>
+            <li>Open your phone's <b>Settings → Apps → Chrome → Notifications</b>.</li>
+            <li>Under <b>Sites</b>, tap <b>rl1610.github.io</b>, then <b>Sound</b>.</li>
+            <li>Choose <b>LifeRoute alert</b> (if it is not listed: <b>Add</b> / <b>+</b> / <b>From device</b>, then pick it from <b>Downloads</b>).</li>
+            <li>Also turn on <b>Pop on screen</b> and set <b>Importance</b> to <b>Urgent</b> if your phone has them.</li>
+          </ol>
+          <p class="body-md muted">Samsung: Settings → Notifications → App notifications → Chrome → tap the site → Sound. Xiaomi: Settings → Notifications → Chrome → the site → Sound.</p>
+        </details>
+        <button class="button-primary button-with-icon" id="test-btn" disabled><i data-lucide="bell-ring"></i>Send me a test alert</button>
+        <p class="body-md muted" id="test-msg"></p>
+      </div>
+    </section>
+
+    <section class="card ph__step" id="s3">
+      <div class="ph__num">3</div>
+      <div class="ph__body">
+        <h2 class="title-md">Your usual trips</h2>
+        <p class="body-md">LifeRoute warns you when an emergency vehicle will meet you on a trip you make, at the time you usually make it.</p>
+        <div id="trips"></div>
+        <button class="button-secondary button-with-icon" id="add-trip" disabled><i data-lucide="plus"></i>Add a trip</button>
+        <form class="trip-form" id="trip-form" hidden>
+          <label class="label-sm" for="t-from">From</label>
+          <div class="pick">
+            <input id="t-from" placeholder="Search a place in Mauritius" autocomplete="off">
+            <button type="button" class="chip" id="t-here"><i data-lucide="locate-fixed"></i>My location</button>
+          </div>
+          <div class="results" id="r-from"></div>
+          <label class="label-sm" for="t-to">To</label>
+          <input id="t-to" placeholder="Search a place in Mauritius" autocomplete="off">
+          <div class="results" id="r-to"></div>
+          <span class="label-sm">Days</span>
+          <div class="days" id="t-days"></div>
+          <label class="label-sm" for="t-time">I usually leave at</label>
+          <input id="t-time" type="time" value="07:30" required>
+          <p class="body-md muted" id="t-route"></p>
+          <div class="button-row">
+            <button type="submit" class="button-primary" id="t-save">Save trip</button>
+            <button type="button" class="button-secondary" id="t-cancel">Cancel</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <section class="card ph__step" id="s4">
+      <div class="ph__num">4</div>
+      <div class="ph__body">
+        <h2 class="title-md">Driving now? (optional)</h2>
+        <p class="body-md">Keep this page open while you drive: LifeRoute then uses your real position and reads every update aloud, with the minutes left.</p>
+        <button class="button-secondary button-with-icon" id="drive-btn" disabled><i data-lucide="navigation"></i>I'm driving now</button>
+        <p class="body-md muted" id="drive-msg"></p>
+      </div>
+    </section>
+
+    <div class="alert alert-info">
+      <i data-lucide="battery-warning"></i>
+      <p class="body-md">So alerts arrive when Chrome is closed: <b>Settings → Apps → Chrome → Battery → Unrestricted</b> (Xiaomi: <b>No restrictions</b>, and allow <b>Autostart</b>).</p>
+    </div>
+    <p class="body-md muted ph__foot">Prototype for the WFEO 2027 hackathon. Your trips are only used to warn you. <a href="./">LifeRoute home</a></p>
+  </main>
+
+  <!-- ===================== Live alert ===================== -->
+  <main class="ph-alert" id="v-alert" hidden>
+    <div class="map" id="amap"></div>
+    <div class="ev-alert is-warning" id="a-box">
+      <span class="ev-alert__icon"><i data-lucide="siren"></i></span>
+      <div><div class="title-md" id="a-title">Checking…</div><div class="body-md" id="a-body"></div></div>
+    </div>
+    <div class="sheet ph-alert__sheet">
+      <button class="button-primary button-with-icon" id="a-speak"><i data-lucide="volume-2"></i>Read it aloud</button>
+      <button class="button-secondary" id="a-back">Back to my alerts</button>
+    </div>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+  <script src="js/phone.js"></script>
+</body>
+</html>
