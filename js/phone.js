@@ -115,6 +115,11 @@
     });
     return queue;
   }
+  const soundOn = () => !!(voiceOn && player && !player.paused);
+  // if Android stopped the background sound, restart it as soon as the page is in front again
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && voiceOn && player && player.paused) keepAlive();
+  });
   let lastSaid = '';
   /** Says an alert once (it can arrive from the service worker and from polling). */
   function announce(n) {
@@ -396,9 +401,16 @@
     keepAlive();
     mediaSession(true);
     ['attention', 'k-ambulance', 'k-fire', 'in-0', 'adv', 'passed', 'test'].forEach((c) => loadClip(c).catch(() => {}));
-    say(['on']);
     const trip = goRoute;
-    if (goTo) openMaps();                 // still inside the tap: Android lets it open the Google Maps app
+    if (goTo) {
+      // Chrome cannot START a sound once the page is in the background, only keep one
+      // going: open Google Maps once the background sound is really playing (and still
+      // within the tap's few seconds, so Android lets the page open the Maps app)
+      let opened = false;
+      const go = () => { if (opened) return; opened = true; openMaps(); say(['on']); };
+      player.addEventListener('playing', go, { once: true });
+      setTimeout(go, 1500);
+    } else say(['on']);
     if (trip) api('phone/now', { ...auth(), line: trip.line, duration: trip.duration }).catch(() => {});
     if (navigator.geolocation) {
       // note: Chrome sends no new positions while this page is in the background;
@@ -438,7 +450,8 @@
   if (pushOk) {
     navigator.serviceWorker.addEventListener('message', (e) => {
       if (!e.data || e.data.type !== 'lr-alert') return;
-      if (e.ports && e.ports[0]) e.ports[0].postMessage({ voice: voiceOn });
+      // "I'm speaking it" only if sound is really playing; otherwise the notification must ring
+      if (e.ports && e.ports[0]) e.ports[0].postMessage({ voice: soundOn() });
       if (voiceOn) announce(e.data.note);
     });
   }
