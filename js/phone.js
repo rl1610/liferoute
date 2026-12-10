@@ -629,10 +629,21 @@
     try {
       const live = await (await fetch(`${API}/live`, { cache: 'no-store' })).json();
       const ref = note && note.lat ? [note.lat, note.lng] : null;
-      const near = (live.vehicles || []).filter((v) => v.kind !== 'police' && (!ref || Math.hypot(v.p[0] - ref[0], (v.p[1] - ref[1]) * 0.94) < 0.15));
+      let near = (live.vehicles || []).filter((v) => v.kind !== 'police' && (!ref || Math.hypot(v.p[0] - ref[0], (v.p[1] - ref[1]) * 0.94) < 0.15));
+      // an alert is about one vehicle: show that one (other units on duty nearby would only confuse)
+      const mine = note && note.ev ? near.filter((v) => v.id === note.ev) : [];
+      if (mine.length) near = mine;
       const lines = trips.map((t) => [t.line, { color: '#2563EB', weight: 5 }]);
       if (demo) lines.push([demo.line, { color: '#94A3B8', weight: 3, opacity: 0.6 }]);
-      near.forEach((v) => { if (v.ahead) lines.push([v.ahead, { color: '#EF4444', dash: true }]); });
+      near.forEach((v) => {
+        if (!v.ahead) return;
+        lines.push([v.ahead, { color: '#EF4444', dash: true }]);
+        // traffic on its route, from the AI road cameras: 1 light, 2 heavy, 3 jammed
+        (v.jams || []).forEach(([i, lvl]) => {
+          const seg = v.ahead.slice(Math.max(0, i - 4), i + 5);
+          if (seg.length > 1 && lvl >= 1) lines.push([seg, { color: ['#EAB308', '#F97316', '#B91C1C'][Math.min(lvl, 3) - 1], weight: 9, opacity: 0.75 }]);
+        });
+      });
       view.lines(lines);
       view.vehicles(near);
       view.me(demo ? demo.here : lastFix);

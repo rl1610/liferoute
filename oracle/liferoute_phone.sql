@@ -534,6 +534,10 @@ CREATE OR REPLACE PACKAGE BODY liferoute_phone AS
                ORDER BY created DESC FETCH FIRST 1 ROW ONLY) LOOP
       l_out.put('title', r.title); l_out.put('body', r.body); l_out.put('kind', r.kind);
       l_out.put('at', TO_CHAR(r.created, 'YYYYMMDDHH24MISSFF3'));
+      -- the same anonymous ID the live map uses, so the phone shows the vehicle this alert is about
+      IF r.vehicle <> 'test' THEN
+        l_out.put('ev', 'EV-' || SUBSTR(LOWER(RAWTOHEX(DBMS_CRYPTO.HASH(UTL_RAW.CAST_TO_RAW(r.vehicle || TO_CHAR(SYSDATE, 'YYYYMMDD')), DBMS_CRYPTO.HASH_SH256))), 1, 6));
+      END IF;
       l_out.put('vehicle', r.vehicle); l_out.put('eta', r.eta);
       l_out.put('lat', r.lat); l_out.put('lng', r.lng);
       l_out.put('age', ROUND((CAST(SYSTIMESTAMP AS DATE) - CAST(r.created AS DATE)) * 86400));

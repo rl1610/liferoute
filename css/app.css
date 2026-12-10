@@ -80,6 +80,8 @@ svg.lucide { width: 20px; height: 20px; flex: none; }
 .role--ext { box-shadow: none; }
 .ext-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .button-blue { background: var(--blue); color: #fff; text-decoration: none; }
+.ext-actions a { text-decoration: none; color: inherit; }
+.ext-actions a.button-blue { color: #fff; }
 .how ol { margin: 10px 0 2px 18px; display: grid; gap: 6px; }
 
 /* ---------- alerts ---------- */
@@ -213,7 +215,7 @@ svg.lucide { width: 20px; height: 20px; flex: none; }
 
 /* cameras */
 .cam-list { display: grid; gap: 8px; }
-.cam { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 10px 12px; border-radius: var(--r-md); background: var(--s); border: 1px solid var(--outline-v); }
+.cam { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 10px 12px; border-radius: var(--r-md); background: var(--s); border: 1px solid var(--outline-v); }
 .cam__meta { display: flex; gap: 12px; flex-wrap: wrap; }
 .prob { height: 6px; border-radius: 3px; background: var(--surface); overflow: hidden; grid-column: 1 / -1; }
 .prob span { display: block; height: 100%; }
@@ -285,8 +287,8 @@ svg.lucide { width: 20px; height: 20px; flex: none; }
 /* camera footage with AI detections */
 .cam__shot { grid-column: 1 / -1; width: 100%; height: auto; border-radius: var(--r-sm, 8px); background: var(--surface); }
 .cam__ai { grid-column: 1 / -1; line-height: 1.45; }
-.cam__tools { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; }
-.cam__pick { flex: 1; min-height: 48px; padding: 0 10px; border-radius: var(--r-md); border: 1px solid var(--outline-v); background: var(--surface); color: inherit; font: inherit; }
+.cam__tools { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cam__pick { flex: 1 1 160px; min-width: 0; max-width: 100%; min-height: 48px; padding: 0 10px; border-radius: var(--r-md); border: 1px solid var(--outline-v); background: var(--surface); color: inherit; font: inherit; }
 .cam__jam { flex: none; min-height: 48px; padding: 0 14px; }
 .cam-credits { margin-top: 8px; }
 .cam-credits a { color: inherit; }
