@@ -96,9 +96,15 @@
   }
 
   /** Ask the extension for the road route between the waypoints (when they change). */
+  let routeSeenAt = 0;
   function updateRoute() {
     const pts = waypoints();
-    if (!pts || pts.length < 2) { myRoute = null; routeKey = ''; routeState = 'none'; return; }
+    if (!pts || pts.length < 2) {
+      // directions can vanish from the address for a moment (switching options, clicking the map): keep the route 15 s
+      if (myRoute && Date.now() - routeSeenAt < 15000) return;
+      myRoute = null; routeKey = ''; routeState = 'none'; return;
+    }
+    routeSeenAt = Date.now();
     const key = JSON.stringify(pts.map((p) => p.map((x) => Math.round(x * 1e4) / 1e4)));
     if (key === routeKey) return;
     routeKey = key; routeState = 'loading';
@@ -115,9 +121,11 @@
    * the map: that is not where they are.
    */
   function driverPosition() {
-    if (gps && (!myRoute || nearest(gps, myRoute).d < 3000)) return gps;
-    if (myRoute) return myRoute[0];
-    return null;
+    // directions on screen but the route is still loading: wait, do not guess
+    if (routeState === 'loading' || (!myRoute && location.href.includes('/maps/dir/'))) return null;
+    // with directions: the real location only if the driver is actually on their route, else the start of the directions
+    if (myRoute) return gps && nearest(gps, myRoute).d < 300 ? gps : myRoute[0];
+    return gps || null;
   }
   // the driver's real location (the browser asks once for Google Maps)
   try {
@@ -359,8 +367,8 @@
     visBox = { L: Math.max(rectNow.left, left), R: rectNow.left + rectNow.width, T: rectNow.top, B: rectNow.top + rectNow.height };
     let paths = '';
     const seen = new Set();
-    tracked.forEach(({ v: ev, r: info }, id) => {
-      if (ev.kind === 'police' || !ev.p) return;
+    tracked.forEach(({ v: ev, r: info, hits }, id) => {
+      if (ev.kind === 'police' || !ev.p || (hits || 0) < 2) return;
       const name = ev.kind === 'fire' ? 'Fire engine' : 'Ambulance';
       const label = info.kind === 'infront' ? `${name} · ahead of you` : `${name} · ${minText(info.eta)}`;
       if (ev.ahead && ev.ahead.length > 1) {
@@ -568,7 +576,7 @@
           return;
         }
       }
-      if (r) tracked.set(v.id, { v, r, seen: now, live: now, tick: now, pass: was ? was.pass : 0 });
+      if (r) tracked.set(v.id, { v, r, seen: now, live: now, tick: now, pass: was ? was.pass : 0, hits: (was ? was.hits || 0 : 0) + 1 });
       else if (was) {
         // the prediction wobbled: keep it on the map, counting down from the last estimate…
         const straight = dist(me, v.p);
@@ -585,7 +593,8 @@
     // forget a vehicle only when it has really stopped concerning me: no meeting for 60 s, or no position for 90 s
     tracked.forEach((t, id) => { if (now - t.seen > 60000 || now - t.live > 90000) { tracked.delete(id); spokenAt.delete(id); } });
     const rank = { approaching: 0, route: 1, infront: 2 };
-    lastHits = [...tracked.values()].sort((a, b) => rank[a.r.kind] - rank[b.r.kind] || a.r.eta - b.r.eta);
+    // a vehicle is shown once two checks in a row agree (no one-off flashes)
+    lastHits = [...tracked.values()].filter((t) => (t.hits || 0) >= 2).sort((a, b) => rank[a.r.kind] - rank[b.r.kind] || a.r.eta - b.r.eta);
     if (!lastHits.length) { if (Date.now() > passedUntil) hide(); return; }
     document.getElementById(ID)?.classList.remove('lr-passed');
     radar(me, lastHits);
