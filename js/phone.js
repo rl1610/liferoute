@@ -304,7 +304,80 @@
   };
 
   // ---------------------------------------------------------------- step 2: voice alerts (driving)
-  let watch = null, posTimer = null, inboxTimer = null, lastFix = null;
+  let watch = null, posTimer = null, inboxTimer = null, lastFix = null, lastFixAt = 0;
+
+  // ---- where are you going? (tap the map; the trip starts from where you are)
+  let goMap = null, goPin = null, goLine = null, goMe = null, goTo = null, goRoute = null, goSeq = 0;
+  function initGoMap() {
+    if (goMap || !window.L) return;
+    goMap = L.map('go-map', { zoomControl: true }).setView([-20.24, 57.55], 10);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(goMap);
+    goMap.on('click', (e) => setDest([e.latlng.lat, e.latlng.lng]));
+    navigator.geolocation?.getCurrentPosition((p) => {
+      gotFix(p);
+      goMe = L.marker(lastFix, { interactive: false, icon: L.divIcon({ className: '', html: '<div class="mk-me"></div>', iconSize: [22, 22], iconAnchor: [11, 11] }) }).addTo(goMap);
+      if (!goTo) goMap.setView(lastFix, 14);
+      if (goTo) routeTo();
+    }, () => {}, { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
+  }
+  function gotFix(p) { lastFix = [p.coords.latitude, p.coords.longitude]; lastFixAt = Date.now(); }
+  function setDest(p) {
+    goTo = { p, name: null };
+    if (!goPin) {
+      goPin = L.marker(p, { draggable: true, icon: L.divIcon({ className: '', html: '<div class="gm-pin"></div>', iconSize: [26, 26], iconAnchor: [13, 30] }) }).addTo(goMap);
+      goPin.on('dragend', () => { const ll = goPin.getLatLng(); setDest([ll.lat, ll.lng]); });
+    } else goPin.setLatLng(p);
+    goRoute = null; showDest(); routeTo();
+    fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&lat=${p[0]}&lon=${p[1]}`, { headers: { 'Accept-Language': 'en' } })
+      .then((r) => r.json()).then((r) => {
+        if (!goTo || goTo.p !== p) return;
+        const a = r.address || {}; const town = a.town || a.city || a.village || a.suburb || '';
+        const first = r.name || a.road || town || 'Chosen place';
+        goTo.name = town && town !== first ? `${first}, ${town}` : first; showDest();
+      }).catch(() => {});
+  }
+  async function routeTo() {
+    const n = ++goSeq;
+    if (goLine) { goMap.removeLayer(goLine); goLine = null; }
+    if (!goTo || !lastFix) return;
+    try {
+      const [a, b] = [lastFix, goTo.p];
+      const d = await (await fetch(`https://router.project-osrm.org/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson`)).json();
+      if (n !== goSeq || d.code !== 'Ok') return;
+      const full = d.routes[0].geometry.coordinates.map(([x, y]) => [y, x]);
+      const step = Math.max(1, Math.ceil(full.length / 300));
+      const line = full.filter((_, i) => i % step === 0 || i === full.length - 1);
+      goRoute = { line, duration: Math.max(60, Math.round(d.routes[0].duration * 1.25)), km: (d.routes[0].distance / 1000).toFixed(1) };
+      goLine = L.polyline(full, { color: '#2563EB', weight: 5, opacity: 0.85 }).addTo(goMap);
+      goMap.fitBounds(goLine.getBounds().pad(0.15));
+      showDest();
+    } catch { /* route preview only */ }
+  }
+  function showDest() {
+    const t = $('go-to-t');
+    if (!goTo) { t.textContent = 'Tap the map where you are going (optional)'; t.classList.add('muted'); }
+    else {
+      t.classList.remove('muted');
+      t.textContent = (goTo.name || 'Chosen place') + (goRoute ? ` · ${goRoute.km} km, about ${Math.round(goRoute.duration / 60)} min` : '');
+    }
+    if (!voiceOn) setDriveBtn();
+  }
+  function setDriveBtn() {
+    $('drive-btn').innerHTML = voiceOn ? '<i data-lucide="square"></i>Stop voice alerts'
+      : goTo ? '<i data-lucide="navigation"></i>Start: voice alerts + Google Maps' : '<i data-lucide="volume-2"></i>Start voice alerts';
+    paint();
+  }
+  /** Opens Google Maps navigation without closing this page (it must keep running to speak). */
+  function openMaps() {
+    if (!goTo) return;
+    const ll = `${goTo.p[0].toFixed(6)},${goTo.p[1].toFixed(6)}`;
+    const https = `https://www.google.com/maps/dir/?api=1&destination=${ll}&travelmode=driving&dir_action=navigate`;
+    if (/Android/i.test(navigator.userAgent)) {
+      location.href = `intent://www.google.com/maps/dir/?api=1&destination=${ll}&travelmode=driving&dir_action=navigate#Intent;scheme=https;package=com.google.android.apps.maps;S.browser_fallback_url=${encodeURIComponent(https)};end`;
+    } else window.open(https, '_blank', 'noopener');
+  }
+  $('go-maps').onclick = openMaps;
+  new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { initGoMap(); setTimeout(() => goMap && goMap.invalidateSize(), 60); } }).observe($('go-map'));
   function mediaSession(on) {
     if (!('mediaSession' in navigator)) return;
     navigator.mediaSession.metadata = on ? new MediaMetadata({
@@ -324,15 +397,24 @@
     mediaSession(true);
     ['attention', 'k-ambulance', 'k-fire', 'in-0', 'adv', 'passed', 'test'].forEach((c) => loadClip(c).catch(() => {}));
     say(['on']);
+    const trip = goRoute;
+    if (goTo) openMaps();                 // still inside the tap: Android lets it open the Google Maps app
+    if (trip) api('phone/now', { ...auth(), line: trip.line, duration: trip.duration }).catch(() => {});
     if (navigator.geolocation) {
-      watch = navigator.geolocation.watchPosition((p) => { lastFix = [p.coords.latitude, p.coords.longitude]; },
+      // note: Chrome sends no new positions while this page is in the background;
+      // the server then moves the driver along their trip at its usual speed
+      watch = navigator.geolocation.watchPosition(gotFix,
         () => { $('drive-msg').textContent = 'Location was not allowed. Alerts use your saved trips instead.'; }, { enableHighAccuracy: true, maximumAge: 3000 });
     }
-    const sendPos = async () => { if (lastFix) { try { await api('phone/pos', { ...auth(), p: lastFix }); } catch { /* retry next time */ } } };
+    const sendPos = async () => {
+      if (!lastFix) return;
+      try { await api('phone/pos', { ...auth(), p: lastFix, age: Math.round((Date.now() - lastFixAt) / 1000) }); } catch { /* retry next time */ }
+    };
     posTimer = setInterval(sendPos, 10000); setTimeout(sendPos, 3000);
     inboxTimer = setInterval(checkInbox, 4000);
-    $('drive-btn').innerHTML = '<i data-lucide="square"></i>Stop voice alerts'; paint();
-    $('drive-msg').innerHTML = '<span class="ph__live">Voice alerts are on</span>You can lock the screen or open Google Maps. Keep the volume up.';
+    setDriveBtn();
+    $('go-maps').hidden = !goTo;
+    $('drive-msg').innerHTML = '<span class="ph__live">Voice alerts are on</span>You can lock the screen or use Google Maps. Keep the volume up.';
   }
   function stopDriving() {
     voiceOn = false;
@@ -340,7 +422,9 @@
     clearInterval(posTimer); clearInterval(inboxTimer); watch = null;
     if (player) { player.pause(); player.removeAttribute('src'); }
     mediaSession(false);
-    $('drive-btn').innerHTML = '<i data-lucide="volume-2"></i>Start voice alerts'; paint();
+    if (me) api('phone/endnow', auth()).catch(() => {});
+    setDriveBtn();
+    $('go-maps').hidden = true;
     $('drive-msg').textContent = '';
   }
   $('drive-btn').onclick = () => (voiceOn ? stopDriving() : startDriving());
@@ -512,7 +596,17 @@
     loadTrips();
   }
   render();
-  if (pushOk && me) navigator.serviceWorker.register('sw.js').catch(() => {});
+  // the phone may have lost its push permission or subscription (site data cleared,
+  // permission reset): then alerts would silently stop, so ask to turn them on again
+  async function checkStillOn() {
+    if (!pushOk || !me) return;
+    try {
+      const reg = await navigator.serviceWorker.register('sw.js');
+      const sub = Notification.permission === 'granted' ? await reg.pushManager.getSubscription() : null;
+      if (!sub) renderStep1('Alerts were switched off on this phone (notification permission or browser data was reset). Turn them on again.');
+    } catch { /* keep the page usable */ }
+  }
+  checkStillOn();
   if (location.hash === '#alert') loadTrips().then(openAlert);
   window.addEventListener('hashchange', () => { if (location.hash === '#alert') loadTrips().then(openAlert); });
 })();

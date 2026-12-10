@@ -51,3 +51,10 @@ body.light { background: var(--surface); color: var(--on-surface); }
 #demo-mins .chip[aria-pressed="true"] { background: var(--error); color: #fff; border-color: transparent; }
 .ph__live { display: flex; gap: 8px; align-items: center; color: #15803D; font-weight: 600; }
 .ph__live::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: #16A34A; box-shadow: 0 0 0 4px rgba(22, 163, 74, 0.2); }
+
+/* start your trip: destination on a map */
+.ph-go__map { height: 240px; border-radius: var(--r-md); overflow: hidden; border: 1px solid var(--outline-v); }
+.ph-go__to { display: flex; gap: 10px; align-items: center; }
+.gm-dot { flex: none; width: 12px; height: 12px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.3); }
+.gm-dot--to { background: #DC2626; }
+.gm-pin { width: 26px; height: 26px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); border: 3px solid #fff; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.4); background: #DC2626; }

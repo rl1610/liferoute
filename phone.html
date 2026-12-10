@@ -41,10 +41,13 @@
     <section class="card ph__step" id="s2">
       <div class="ph__num">2</div>
       <div class="ph__body">
-        <h2 class="title-md">Voice alerts while you drive</h2>
-        <p class="body-md">Tap <b>Start</b> before you drive. LifeRoute then <b>speaks every alert</b>, with the minutes left, even with the <b>screen locked</b> or <b>Google Maps</b> in front. Leave Chrome running in the background (do not swipe it away).</p>
-        <button class="button-primary button-with-icon" id="drive-btn" disabled><i data-lucide="volume-2"></i>Start voice alerts</button>
+        <h2 class="title-md">Start your trip</h2>
+        <p class="body-md">Tap the map where you are going, then <b>Start</b>. LifeRoute turns on <b>voice alerts</b> and opens <b>Google Maps navigation</b>. It keeps speaking with Google Maps in front or the screen locked. Leave Chrome running in the background (do not swipe it away).</p>
+        <div class="ph-go__map" id="go-map" role="application" aria-label="Map: tap where you are going"></div>
+        <p class="body-md ph-go__to" id="go-to"><span class="gm-dot gm-dot--to"></span><span id="go-to-t" class="muted">Tap the map where you are going (optional)</span></p>
+        <button class="button-primary button-with-icon" id="drive-btn" disabled><i data-lucide="navigation"></i>Start voice alerts</button>
         <p class="body-md muted" id="drive-msg"></p>
+        <button class="button-secondary button-with-icon" id="go-maps" hidden><i data-lucide="map"></i>Back to Google Maps</button>
         <div class="button-row">
           <button class="button-secondary button-with-icon" id="play-voice"><i data-lucide="play"></i>Hear an example</button>
           <button class="button-secondary button-with-icon" id="test-btn" disabled><i data-lucide="bell-ring"></i>Test alert</button>

@@ -23,7 +23,9 @@
 --   POST /ords/admin/liferoute/phone/trip        {id, secret, name, days, depart, duration, line}
 --   POST /ords/admin/liferoute/phone/trips       {id, secret}               -> {trips:[...]}
 --   POST /ords/admin/liferoute/phone/untrip      {id, secret, trip}
---   POST /ords/admin/liferoute/phone/pos         {id, secret, p:[lat,lng]}  (page open: live position)
+--   POST /ords/admin/liferoute/phone/pos         {id, secret, p:[lat,lng], age}  (voice alerts on: last GPS fix, age = s since the fix)
+--   POST /ords/admin/liferoute/phone/now         {id, secret, line, duration}    (the trip being driven now)
+--   POST /ords/admin/liferoute/phone/endnow      {id, secret}
 --   POST /ords/admin/liferoute/phone/inbox       {endpoint} | {id, secret}  -> latest alert
 --   POST /ords/admin/liferoute/phone/test        {id, secret}               (send a test alert)
 --   POST /ords/admin/liferoute/phone/unsubscribe {id, secret}
@@ -132,6 +134,8 @@ CREATE OR REPLACE PACKAGE liferoute_phone AUTHID DEFINER AS
   PROCEDURE trips(p_body BLOB);
   PROCEDURE trip_delete(p_body BLOB);
   PROCEDURE pos(p_body BLOB);
+  PROCEDURE now_start(p_body BLOB);
+  PROCEDURE now_end(p_body BLOB);
   PROCEDURE inbox(p_body BLOB);
   PROCEDURE test(p_body BLOB);
   PROCEDURE unsubscribe(p_body BLOB);
@@ -381,7 +385,7 @@ CREATE OR REPLACE PACKAGE BODY liferoute_phone AS
     l_name VARCHAR2(80);
   BEGIN
     l_sub := auth(l_in);
-    SELECT COUNT(*) INTO l_n FROM lr_push_trip WHERE sub_id = l_sub;
+    SELECT COUNT(*) INTO l_n FROM lr_push_trip WHERE sub_id = l_sub AND name <> '__now__';
     IF l_n >= c_max_trips THEN fail(400, 'You can save up to 10 trips.'); END IF;
     l_days := l_in.get_string('days');
     IF l_days IS NULL OR NOT REGEXP_LIKE(l_days, '^[01]{7}$') OR l_days = '0000000' THEN fail(400, 'Choose the days you make this trip.'); END IF;
@@ -417,7 +421,7 @@ CREATE OR REPLACE PACKAGE BODY liferoute_phone AS
     l_t   JSON_OBJECT_T;
   BEGIN
     l_sub := auth(body_json(p_body));
-    FOR r IN (SELECT * FROM lr_push_trip WHERE sub_id = l_sub ORDER BY depart_min) LOOP
+    FOR r IN (SELECT * FROM lr_push_trip WHERE sub_id = l_sub AND name <> '__now__' ORDER BY depart_min) LOOP
       l_t := JSON_OBJECT_T();
       l_t.put('id', r.id); l_t.put('name', r.name); l_t.put('days', r.days);
       l_t.put('depart', LPAD(TRUNC(r.depart_min / 60), 2, '0') || ':' || LPAD(MOD(r.depart_min, 60), 2, '0'));
@@ -446,17 +450,69 @@ CREATE OR REPLACE PACKAGE BODY liferoute_phone AS
     l_sub VARCHAR2(32);
     l_p   JSON_ARRAY_T;
     l_lat NUMBER; l_lng NUMBER;
+    l_age NUMBER;
   BEGIN
     l_sub := auth(l_in);
     l_p := l_in.get_array('p');
     IF l_p IS NULL THEN fail(400, 'Position missing.'); END IF;
     l_lat := l_p.get_number(0); l_lng := l_p.get_number(1);
     IF l_lat NOT BETWEEN -21 AND -19.5 OR l_lng NOT BETWEEN 57 AND 58 THEN fail(400, 'Position outside Mauritius.'); END IF;
-    UPDATE lr_push_sub SET last_lat = l_lat, last_lng = l_lng, pos_at = SYSTIMESTAMP WHERE id = l_sub;
+    -- Chrome gives no GPS to a page in the background: the phone keeps sending its last fix and how old it is
+    l_age := GREATEST(0, LEAST(NVL(l_in.get_number('age'), 0), 7200));
+    UPDATE lr_push_sub SET last_lat = l_lat, last_lng = l_lng, pos_at = SYSTIMESTAMP - NUMTODSINTERVAL(l_age, 'SECOND') WHERE id = l_sub;
     COMMIT;
     send(200, '{"ok":true}');
   EXCEPTION WHEN OTHERS THEN ROLLBACK; send_error;
   END pos;
+
+  /**
+   * The trip the driver starts now (voice alerts + Google Maps navigation):
+   * {id, secret, line:[[lat,lng]...], duration}. While Chrome has no GPS in the
+   * background, the dispatcher moves the driver along it at its usual speed.
+   */
+  PROCEDURE now_start(p_body BLOB) IS
+    l_in   JSON_OBJECT_T := body_json(p_body);
+    l_sub  VARCHAR2(32);
+    l_arr  JSON_ARRAY_T;
+    l_line JSON_ARRAY_T := JSON_ARRAY_T();
+    l_pair JSON_ARRAY_T;
+    l_clob CLOB;
+    l_ln   line_t; l_c num_t;
+    l_dur  NUMBER; l_len NUMBER; l_min NUMBER;
+    now_l  DATE := CAST(SYS_EXTRACT_UTC(SYSTIMESTAMP) AS DATE) + 4 / 24;   -- Mauritius time
+  BEGIN
+    l_sub := auth(l_in);
+    l_arr := l_in.get_array('line');
+    IF l_arr IS NULL OR l_arr.get_size < 2 OR l_arr.get_size > 400 THEN fail(400, 'Invalid route.'); END IF;
+    l_dur := l_in.get_number('duration');
+    IF l_dur IS NULL OR l_dur < 30 OR l_dur > 6 * 3600 THEN fail(400, 'Invalid trip duration.'); END IF;
+    FOR i IN 0 .. l_arr.get_size - 1 LOOP
+      l_pair := JSON_ARRAY_T();
+      l_pair.append(ROUND(TREAT(l_arr.get(i) AS JSON_ARRAY_T).get_number(0), 5));
+      l_pair.append(ROUND(TREAT(l_arr.get(i) AS JSON_ARRAY_T).get_number(1), 5));
+      l_line.append(l_pair);
+    END LOOP;
+    l_clob := l_line.to_clob;
+    l_ln := load_line(l_clob); l_c := cumulative(l_ln);
+    l_len := ROUND(l_c(l_c.COUNT));
+    l_min := TRUNC((now_l - TRUNC(now_l)) * 1440);
+    DELETE FROM lr_push_trip WHERE sub_id = l_sub AND name = '__now__';
+    INSERT INTO lr_push_trip (id, sub_id, name, days, depart_min, duration_s, len_m, line)
+    VALUES (LOWER(RAWTOHEX(DBMS_CRYPTO.RANDOMBYTES(8))), l_sub, '__now__', '1111111', l_min, ROUND(l_dur), l_len, l_clob);
+    COMMIT;
+    send(200, '{"ok":true}');
+  EXCEPTION WHEN OTHERS THEN ROLLBACK; send_error;
+  END now_start;
+
+  PROCEDURE now_end(p_body BLOB) IS
+    l_sub VARCHAR2(32);
+  BEGIN
+    l_sub := auth(body_json(p_body));
+    DELETE FROM lr_push_trip WHERE sub_id = l_sub AND name = '__now__';
+    COMMIT;
+    send(200, '{"ok":true}');
+  EXCEPTION WHEN OTHERS THEN ROLLBACK; send_error;
+  END now_end;
 
   /** Latest alert for this phone (asked by the service worker when a push arrives, and by the page). */
   PROCEDURE inbox(p_body BLOB) IS
@@ -721,6 +777,7 @@ CREATE OR REPLACE PACKAGE BODY liferoute_phone AS
     title    VARCHAR2(200); body VARCHAR2(600);
     word     VARCHAR2(30);
     d        BINARY_DOUBLE; di PLS_INTEGER;
+    fix_age  NUMBER;
     TYPE seen_t IS TABLE OF BOOLEAN INDEX BY VARCHAR2(70);
     seen     seen_t;
   BEGIN
@@ -732,17 +789,30 @@ CREATE OR REPLACE PACKAGE BODY liferoute_phone AS
         me := pt(dm.here_lat, dm.here_lng); have := TRUE; pace_me := 0.5;
       END LOOP;
       IF have THEN NULL;
-      -- 1) the driver's live position (page open in the last 3 min) …
-      ELSIF s.pos_at > SYSTIMESTAMP - INTERVAL '3' MINUTE THEN
-        me := pt(s.last_lat, s.last_lng); have := TRUE; pace_me := 0.5;
+      ELSIF s.pos_at > SYSTIMESTAMP - INTERVAL '45' MINUTE AND s.last_lat IS NOT NULL THEN
+        -- 1) the driver's last GPS fix …
+        fix_age := EXTRACT(DAY FROM (SYSTIMESTAMP - s.pos_at)) * 86400 + EXTRACT(HOUR FROM (SYSTIMESTAMP - s.pos_at)) * 3600
+                 + EXTRACT(MINUTE FROM (SYSTIMESTAMP - s.pos_at)) * 60 + EXTRACT(SECOND FROM (SYSTIMESTAMP - s.pos_at));
+        me := pt(s.last_lat, s.last_lng); pace_me := 0.5;
+        have := fix_age < 180;
+        -- … on the trip they are driving (started now, or a usual trip at this time): while the
+        -- phone has no new fix (Chrome in the background), move them along it at its usual speed
         FOR t IN (SELECT * FROM lr_push_trip WHERE sub_id = s.id AND SUBSTR(days, dow, 1) = '1'
-                    AND now_min BETWEEN depart_min - 20 AND depart_min + duration_s / 60 + 30) LOOP
+                    AND now_min BETWEEN depart_min - 20 AND depart_min + duration_s / 60 + 30
+                  ORDER BY CASE WHEN name = '__now__' THEN 0 ELSE 1 END, depart_min) LOOP
           trip := load_line(t.line); tc := cumulative(trip);
           nearest(me, trip, d, di);
-          IF d < 300 THEN pace_me := tc(tc.COUNT) / t.duration_s; ELSE trip.DELETE; tc.DELETE; END IF;
+          IF d < 300 THEN
+            pace_me := tc(tc.COUNT) / t.duration_s; have := TRUE;
+            IF fix_age > 15 THEN
+              me := point_at(trip, tc, LEAST(tc(tc.COUNT), tc(di) + dist(trip(di), me) + fix_age * pace_me));
+            END IF;
+          ELSE trip.DELETE; tc.DELETE;
+          END IF;
           EXIT;
         END LOOP;
-      ELSE
+      END IF;
+      IF NOT have THEN
         -- 2) … or where their usual trip puts them right now
         FOR t IN (SELECT * FROM lr_push_trip WHERE sub_id = s.id AND SUBSTR(days, dow, 1) = '1'
                     AND now_min BETWEEN depart_min - 10 AND depart_min + duration_s / 60 + 15
@@ -807,6 +877,7 @@ CREATE OR REPLACE PACKAGE BODY liferoute_phone AS
     -- tidy up
     DELETE FROM lr_push_state WHERE updated < SYSTIMESTAMP - INTERVAL '1' HOUR;
     DELETE FROM lr_push_note WHERE created < SYSTIMESTAMP - INTERVAL '1' DAY;
+    DELETE FROM lr_push_trip WHERE name = '__now__' AND created < SYSTIMESTAMP - INTERVAL '6' HOUR;
     DELETE FROM lr_vapid WHERE exp < SYS_EXTRACT_UTC(SYSTIMESTAMP);
     COMMIT;
   END dispatch;
@@ -824,6 +895,8 @@ BEGIN
             SELECT 'test', 'test' FROM dual UNION ALL
             SELECT 'unsubscribe', 'unsubscribe' FROM dual UNION ALL
             SELECT 'demo', 'demo_start' FROM dual UNION ALL
+            SELECT 'now', 'now_start' FROM dual UNION ALL
+            SELECT 'endnow', 'now_end' FROM dual UNION ALL
             SELECT 'undemo', 'demo_stop' FROM dual) LOOP
     ORDS.DEFINE_TEMPLATE(p_module_name => 'liferoute.api', p_pattern => 'phone/' || p.pat);
     ORDS.DEFINE_HANDLER(p_module_name => 'liferoute.api', p_pattern => 'phone/' || p.pat, p_method => 'POST',
