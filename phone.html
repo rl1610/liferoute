@@ -41,13 +41,11 @@
     <section class="card ph__step" id="s2">
       <div class="ph__num">2</div>
       <div class="ph__body">
-        <h2 class="title-md">Start your trip</h2>
-        <p class="body-md">Choose where you are going, as in Google Maps (search, or tap the map), then <b>Start</b>. LifeRoute turns on <b>voice alerts</b> and opens <b>Google Maps navigation</b>. It keeps speaking with Google Maps in front or the screen locked. Leave Chrome running in the background (do not swipe it away).</p>
-        <div id="go-picker"></div>
-        <p class="body-md muted" id="go-hint"></p>
+        <h2 class="title-md">Voice alerts while you drive</h2>
+        <p class="body-md">Tap <b>Start</b> before you drive: LifeRoute turns on <b>voice alerts</b> and opens <b>Google Maps</b>, where you choose your trip as usual. LifeRoute keeps speaking with Google Maps in front or the screen locked. Leave Chrome running in the background (do not swipe it away).</p>
         <button class="button-primary button-with-icon" id="drive-btn" disabled><i data-lucide="navigation"></i>Start voice alerts</button>
         <p class="body-md muted" id="drive-msg"></p>
-        <button class="button-secondary button-with-icon" id="go-maps" hidden><i data-lucide="map"></i>Back to Google Maps</button>
+        <button class="button-secondary button-with-icon" id="go-maps" hidden><i data-lucide="map"></i>Open Google Maps</button>
         <div class="button-row">
           <button class="button-secondary button-with-icon" id="play-voice"><i data-lucide="play"></i>Hear an example</button>
           <button class="button-secondary button-with-icon" id="test-btn" disabled><i data-lucide="bell-ring"></i>Test alert</button>
@@ -141,7 +139,6 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
-  <script src="js/tripmap.js"></script>
   <script src="js/phone.js"></script>
 </body>
 </html>

@@ -311,39 +311,19 @@
   // ---------------------------------------------------------------- step 2: voice alerts (driving)
   let watch = null, posTimer = null, inboxTimer = null, lastFix = null, lastFixAt = 0;
 
-  // ---- where are you going? (picked like in Google Maps: js/tripmap.js)
-  let picker = null, goTo = null, goFrom = null, goRoute = null;
   function gotFix(p) { lastFix = [p.coords.latitude, p.coords.longitude]; lastFixAt = Date.now(); }
-  function initPicker() {
-    if (picker || !window.TripMap) return;
-    picker = TripMap.create($('go-picker'), {
-      height: 260,
-      onChange: (t) => {
-        goTo = t.to; goFrom = t.from; goRoute = t.route;
-        if (t.me && !lastFix) { lastFix = t.me; lastFixAt = Date.now(); }
-        $('go-hint').textContent = goTo && goFrom
-          ? 'Google Maps only navigates from where you are: from another start it shows the route as a preview, and LifeRoute uses your real position.' : '';
-        if (!voiceOn) setDriveBtn();
-      },
-    });
-  }
   function setDriveBtn() {
-    $('drive-btn').innerHTML = voiceOn ? '<i data-lucide="square"></i>Stop voice alerts'
-      : goTo ? '<i data-lucide="navigation"></i>Start: voice alerts + Google Maps' : '<i data-lucide="volume-2"></i>Start voice alerts';
+    $('drive-btn').innerHTML = voiceOn ? '<i data-lucide="square"></i>Stop voice alerts' : '<i data-lucide="volume-2"></i>Start voice alerts';
     paint();
   }
-  /** Opens Google Maps navigation without closing this page (it must keep running to speak). */
+  /** Opens the Google Maps app (the driver chooses their trip there) without closing this page: it must keep running to speak. */
   function openMaps() {
-    if (!goTo) return;
-    const ll = (v) => `${v.p[0].toFixed(6)},${v.p[1].toFixed(6)}`;
-    const q = `api=1&destination=${ll(goTo)}&travelmode=driving${goFrom ? `&origin=${ll(goFrom)}` : '&dir_action=navigate'}`;
-    const https = `https://www.google.com/maps/dir/?${q}`;
+    const https = 'https://www.google.com/maps/dir/?api=1&travelmode=driving';
     if (/Android/i.test(navigator.userAgent)) {
-      location.href = `intent://www.google.com/maps/dir/?${q}#Intent;scheme=https;package=com.google.android.apps.maps;S.browser_fallback_url=${encodeURIComponent(https)};end`;
+      location.href = `intent://www.google.com/maps/dir/?api=1&travelmode=driving#Intent;scheme=https;package=com.google.android.apps.maps;S.browser_fallback_url=${encodeURIComponent(https)};end`;
     } else window.open(https, '_blank', 'noopener');
   }
   $('go-maps').onclick = openMaps;
-  new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { initPicker(); setTimeout(() => picker && picker.invalidate(), 60); } }).observe($('go-picker'));
   function mediaSession(on) {
     if (!('mediaSession' in navigator)) return;
     navigator.mediaSession.metadata = on ? new MediaMetadata({
@@ -362,8 +342,7 @@
     keepAlive();
     mediaSession(true);
     ['attention', 'k-ambulance', 'k-fire', 'in-0', 'adv', 'passed', 'test'].forEach((c) => loadClip(c).catch(() => {}));
-    const trip = opts.noMaps ? null : goRoute;
-    if (goTo && !opts.noMaps) {
+    if (!opts.noMaps) {
       // Chrome cannot START a sound once the page is in the background, only keep one
       // going: open Google Maps once the background sound is really playing (and still
       // within the tap's few seconds, so Android lets the page open the Maps app)
@@ -372,10 +351,9 @@
       player.addEventListener('playing', go, { once: true });
       setTimeout(go, 1500);
     } else say(['on']);
-    if (trip) api('phone/now', { ...auth(), line: trip.line, duration: trip.duration }).catch(() => {});
     if (navigator.geolocation) {
       // note: Chrome sends no new positions while this page is in the background;
-      // the server then moves the driver along their trip at its usual speed
+      // on a saved trip the server then moves the driver along it at its usual speed
       watch = navigator.geolocation.watchPosition(gotFix,
         () => { $('drive-msg').textContent = 'Location was not allowed. Alerts use your saved trips instead.'; }, { enableHighAccuracy: true, maximumAge: 3000 });
     }
@@ -386,7 +364,7 @@
     posTimer = setInterval(sendPos, 10000); setTimeout(sendPos, 3000);
     inboxTimer = setInterval(checkInbox, 4000);
     setDriveBtn();
-    $('go-maps').hidden = !goTo;
+    $('go-maps').hidden = !!opts.noMaps;
     $('drive-msg').innerHTML = '<span class="ph__live">Voice alerts are on</span>You can lock the screen or use Google Maps. Keep the volume up.';
   }
   function stopDriving() {

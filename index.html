@@ -44,14 +44,8 @@
         <div class="ext-actions">
           <a class="button-primary button-with-icon button-blue" href="liferoute-google-maps-extension.zip" download>
             <i data-lucide="download"></i>Download extension</a>
-          <button type="button" class="button-secondary button-with-icon" id="gm-open" aria-expanded="false" aria-controls="gm-trip"><i data-lucide="map"></i>Open Google Maps</button>
+          <a class="button-secondary button-with-icon" id="gm-open" href="https://www.google.com/maps/dir/?api=1&amp;travelmode=driving" target="_blank" rel="noopener"><i data-lucide="map"></i>Open Google Maps</a>
         </div>
-        <form class="card gm-trip" id="gm-trip" hidden>
-          <div class="title-md">Where are you going?</div>
-          <div id="gm-picker"></div>
-          <p class="body-md muted" id="gm-hint"></p>
-          <button type="submit" class="button-primary button-with-icon button-blue" id="gm-go" disabled><i data-lucide="navigation"></i>Navigate in Google Maps</button>
-        </form>
         <a class="card card-interactive role role--civilian" href="phone.html" style="text-decoration:none;color:inherit">
           <span class="role__icon"><i data-lucide="smartphone"></i></span>
           <span class="role__text">
@@ -66,7 +60,7 @@
             <li>Download the extension and unzip it.</li>
             <li>Chrome: open <span class="mono">chrome://extensions</span> (Edge: <span class="mono">edge://extensions</span>), turn on <b>Developer mode</b>, click <b>Load unpacked</b> and choose the unzipped <span class="mono">liferoute-google-maps-extension</span> folder.</li>
             <li><b>Ambulance</b> (any device): Emergency services → Sign in → <b>Victoria Hospital</b> → <b>Start Emergency Navigation</b>. It sets off from Port Louis down the M1.</li>
-            <li><b>Driver</b>: on Google Maps, get directions from <b>Pailles</b> to <b>Bagatelle Mall</b> (or press <b>Open Google Maps</b>, then search or tap the map to choose where you start and where you go, as in Google Maps). Google Maps on a computer shows directions only (turn-by-turn navigation is in the phone app); on a phone, starting from <b>My location</b> opens navigation, and the phone page gives the spoken alerts. The extension warns that an emergency vehicle will use the route, shows it approaching on the radar, and counts it down as it gets close.</li>
+            <li><b>Driver</b>: on Google Maps, get directions from <b>Pailles</b> to <b>Bagatelle Mall</b> (or press <b>Open Google Maps</b> and enter your trip there). Google Maps on a computer shows directions only (turn-by-turn navigation is in the phone app); on a phone, starting from <b>My location</b> opens navigation, and the phone page gives the spoken alerts. The extension warns that an emergency vehicle will use the route, shows it approaching on the radar, and counts it down as it gets close.</li>
           </ol>
         </details>
       </div>
@@ -186,7 +180,5 @@
   <script src="js/ui.js"></script>
   <script src="js/emergency.js"></script>
   <script src="js/app.js"></script>
-  <script src="js/tripmap.js"></script>
-  <script src="js/gmtrip.js"></script>
 </body>
 </html>
