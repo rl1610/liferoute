@@ -129,6 +129,8 @@
     lastSaid = key;
     $('drive-msg').textContent = `${n.title}. ${n.body}`;
     say(clipsFor(n), textFor(n));
+    // LifeRoute on screen: show the emergency vehicle approaching on the map straight away
+    if (!document.hidden && n.kind !== 'test' && $('v-alert').hidden) { history.replaceState(null, '', 'phone.html#alert'); openAlert(); }
   }
   $('play-voice').onclick = () => say(['attention', 'k-ambulance', 'in-3', 'adv']);
 
@@ -496,6 +498,19 @@
     try { el.appendChild(lucide.createElement(lucide.icons[kind === 'fire' ? 'Flame' : 'Ambulance'])); } catch { el.textContent = '+'; }
     return el;
   };
+  /** Moves a marker smoothly from where it is to p over ~2.4 s (until the next update), so the vehicle visibly drives. */
+  function glide(m, from, to, setPos) {
+    cancelAnimationFrame(m.__anim);
+    if (!from || Math.abs(from[0] - to[0]) + Math.abs(from[1] - to[1]) > 0.02) { setPos(to); m.__at = to; return; }   // first fix or a jump
+    const t0 = performance.now(), dur = 2400;
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / dur);
+      const p = [from[0] + (to[0] - from[0]) * k, from[1] + (to[1] - from[1]) * k];
+      setPos(p); m.__at = p;
+      if (k < 1) m.__anim = requestAnimationFrame(step);
+    };
+    m.__anim = requestAnimationFrame(step);
+  }
   function loadGoogle() {
     if (window.google && google.maps && google.maps.importLibrary) return Promise.resolve();
     return (loadGoogle.p = loadGoogle.p || new Promise((resolve, reject) => {
@@ -515,14 +530,17 @@
     const el = $('amap'); el.innerHTML = ''; el.classList.add('is-google');
     const map = new Map(el, { center: { lat: -20.25, lng: 57.55 }, zoom: 12, mapId: 'DEMO_MAP_ID', disableDefaultUI: true, zoomControl: true, gestureHandling: 'greedy', clickableIcons: false });
     const ll = (p) => ({ lat: p[0], lng: p[1] });
-    let lines = [];
+    let lines = [], userMoved = false;
+    map.addListener('dragstart', () => { userMoved = true; });
     const marks = {};
     const mark = (id, pos, content) => {
-      if (marks[id]) marks[id].position = ll(pos);
-      else marks[id] = new AdvancedMarkerElement({ map, position: ll(pos), content });
+      const m = marks[id];
+      if (m) glide(m, m.__at, pos, (p) => { m.position = ll(p); });
+      else { marks[id] = new AdvancedMarkerElement({ map, position: ll(pos), content }); marks[id].__at = pos; }
     };
     return {
       google: true,
+      get userMoved() { return userMoved; },
       lines(list) {
         lines.forEach((l) => l.setMap(null));
         lines = list.map(([pts, st]) => new google.maps.Polyline(st.dash
@@ -531,7 +549,7 @@
       },
       vehicles(list) {
         const keep = new Set(list.map((v) => 'ev' + v.id));
-        Object.keys(marks).filter((k) => k.startsWith('ev') && !keep.has(k)).forEach((k) => { marks[k].map = null; delete marks[k]; });
+        Object.keys(marks).filter((k) => k.startsWith('ev') && !keep.has(k)).forEach((k) => { cancelAnimationFrame(marks[k].__anim); marks[k].map = null; delete marks[k]; });
         list.forEach((v) => mark('ev' + v.id, v.p, evIcon(v.kind)));
       },
       me(pos) {
@@ -544,7 +562,7 @@
         const bb = new google.maps.LatLngBounds();
         pts.forEach((p) => bb.extend(ll(p)));
         map.fitBounds(bb, { top: 120, bottom: 160, left: 24, right: 24 });
-        google.maps.event.addListenerOnce(map, 'idle', () => { if (map.getZoom() > 15) map.setZoom(15); });
+        google.maps.event.addListenerOnce(map, 'idle', () => { if (map.getZoom() > 16) map.setZoom(16); });
       },
     };
   }
@@ -555,32 +573,39 @@
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
     const lineLayer = L.layerGroup().addTo(map);
     const marks = {};
+    let userMoved = false;
+    map.on('dragstart', () => { userMoved = true; });
     const mark = (id, pos, html) => {
-      if (marks[id]) marks[id].setLatLng(pos);
-      else marks[id] = L.marker(pos, { icon: L.divIcon({ className: '', html, iconSize: [36, 36], iconAnchor: [18, 18] }) }).addTo(map);
+      const m = marks[id];
+      if (m) glide(m, m.__at, pos, (p) => m.setLatLng(p));
+      else { marks[id] = L.marker(pos, { icon: L.divIcon({ className: '', html, iconSize: [36, 36], iconAnchor: [18, 18] }) }).addTo(map); marks[id].__at = pos; }
     };
     setTimeout(() => map.invalidateSize(), 50);
     return {
       google: false,
+      get userMoved() { return userMoved; },
       lines(list) {
         lineLayer.clearLayers();
         list.forEach(([pts, st]) => L.polyline(pts, { color: st.color, weight: st.weight || 4, opacity: st.opacity ?? 0.9, dashArray: st.dash ? '8 8' : null }).addTo(lineLayer));
       },
       vehicles(list) {
         const keep = new Set(list.map((v) => 'ev' + v.id));
-        Object.keys(marks).filter((k) => k.startsWith('ev') && !keep.has(k)).forEach((k) => { map.removeLayer(marks[k]); delete marks[k]; });
+        Object.keys(marks).filter((k) => k.startsWith('ev') && !keep.has(k)).forEach((k) => { cancelAnimationFrame(marks[k].__anim); map.removeLayer(marks[k]); delete marks[k]; });
         list.forEach((v) => mark('ev' + v.id, v.p, evIcon(v.kind).outerHTML));
       },
       me(pos) { if (pos) mark('me', pos, '<div class="mk-me"></div>'); },
-      fit(pts) { map.invalidateSize(); if (pts.length) map.fitBounds(L.latLngBounds(pts).pad(0.15), { paddingTopLeft: [0, 110], paddingBottomRight: [0, 150], maxZoom: 15 }); },
+      fit(pts) { map.invalidateSize(); if (pts.length) map.fitBounds(L.latLngBounds(pts).pad(0.15), { paddingTopLeft: [0, 110], paddingBottomRight: [0, 150], maxZoom: 16 }); },
     };
   }
   function useLeaflet() { view = leafletView(); refreshAlert(true); }
 
   async function openAlert() {
     $('v-setup').hidden = true; $('v-alert').hidden = false;
+    // where the driver is (opened from a notification, the page may not know yet)
+    if (navigator.geolocation && !lastFix) navigator.geolocation.getCurrentPosition(gotFix, () => {}, { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
     if (!view) {
-      try { view = await googleView(); } catch { view = leafletView(); }
+      openAlert.making = openAlert.making || googleView().catch(() => leafletView());   // build the map once
+      view = await openAlert.making;
     }
     await refreshAlert(true);
     clearInterval(alertTimer);
@@ -611,9 +636,14 @@
       view.lines(lines);
       view.vehicles(near);
       view.me(demo ? demo.here : lastFix);
+      const mePos = demo ? demo.here : lastFix;
       if (first) {
         const pts = demo ? [...demo.line, ...near.map((v) => v.p)] : [...near.map((v) => v.p), ...(lastFix ? [lastFix] : []), ...trips.flatMap((t) => t.line)];
         view.fit(pts);
+        refreshAlert.n = 0;
+      } else if (!view.userMoved && near.length && mePos && ++refreshAlert.n % 4 === 0) {
+        // like a navigation app: keep the vehicle and the driver in view, zooming in as it gets closer
+        view.fit([...near.map((v) => v.p), mePos]);
       }
     } catch { /* offline */ }
     if (voiceOn && note && (note.age ?? 999) < 90) announce(note);     // voice mode: new alerts are spoken as they come
