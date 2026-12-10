@@ -309,3 +309,10 @@ svg.lucide { width: 20px; height: 20px; flex: none; }
 .mk--ev svg { width: 18px; height: 18px; }
 @keyframes ev-pulse { 0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55); } 100% { box-shadow: 0 0 0 16px rgba(239, 68, 68, 0); } }
 @media (prefers-reduced-motion: reduce) { .mk--ev { animation: none; } }
+
+/* civilian: choose a trip, open it in Google Maps */
+.gm-trip { display: grid; gap: 8px; padding: 14px; box-shadow: none; }
+.gm-trip__pick { display: flex; gap: 8px; align-items: center; }
+.gm-trip__pick .input-field-icon { flex: 1; min-width: 0; }
+.gm-trip .chip { flex: none; min-height: 44px; }
+.gm-trip button:disabled { opacity: 0.45; cursor: not-allowed; }
