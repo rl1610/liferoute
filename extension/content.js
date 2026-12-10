@@ -348,7 +348,7 @@
       if (r.width > 40 && r.height > innerHeight * 0.5 && r.left < innerWidth / 2) left = Math.max(left, r.right);
     });
     layer.style.clipPath = left ? `inset(0 0 0 ${Math.round(left)}px)` : '';
-    view = mapView();
+    view = mapView() || view;   // keep the last map position if the address has none for a moment
     if (!view || moving) { svg.innerHTML = ''; marks.forEach((m) => m.el.remove()); marks.clear(); return; }
     rectNow = mapRect();
     visBox = { L: Math.max(rectNow.left, left), R: rectNow.left + rectNow.width, T: rectNow.top, B: rectNow.top + rectNow.height };
@@ -537,25 +537,34 @@
     status();
     if (Date.now() < demoUntil) return;          // a demo alert from the pop-up is showing
     const me = driverPosition();
-    if (!me || !live.ok || Date.now() - live.ts > 10000) { hide(); lastHits = []; return; }
+    if (!me) return;
     const now = Date.now();
-    live.vehicles.forEach((v) => {
+    const fresh = live.ok && now - live.ts < 10000;   // connection hiccup: keep showing what we have
+    if (fresh) live.vehicles.forEach((v) => {
+      if (passedIds.has(v.id) && now - passedIds.get(v.id) < 10 * 60000) return;   // already passed me: no more alerts
       const r = relation(v, me);
       const was = tracked.get(v.id);
-      // it was coming towards me and now it is not: it has gone past
-      // it was about to reach me and now it no longer concerns me, or it is in front of me: it has gone past
-      if (was && was.r.kind !== 'infront' && was.r.eta < 120 && (!r || r.kind === 'infront') && dist(me, v.p) < 2500) {
-        passed(v);
-        tracked.delete(v.id);
-        passedIds.set(v.id, now);
-        return;
+      if (was) {
+        // it was about to reach me and now it is behind me or in front of me (seen twice in a row): it has gone past
+        const goneBy = was.r.kind !== 'infront' && was.r.eta < 120 && (!r || r.kind === 'infront') && dist(me, v.p) < 2500;
+        was.pass = goneBy ? (was.pass || 0) + 1 : 0;
+        if (was.pass >= 2) {
+          passed(v);
+          tracked.delete(v.id);
+          passedIds.set(v.id, now);
+          return;
+        }
       }
-      if (passedIds.has(v.id) && now - passedIds.get(v.id) < 10 * 60000) return;   // already passed me: no more alerts
-      if (r) tracked.set(v.id, { v, r, seen: now });
-      else if (tracked.has(v.id)) tracked.get(v.id).v = v;   // keep position fresh while confirming it has passed
+      if (r) tracked.set(v.id, { v, r, seen: now, live: now, tick: now, pass: was ? was.pass : 0 });
+      else if (was) {
+        // the prediction wobbled: keep it on the map, counting down from the last estimate
+        was.v = v; was.live = now;
+        was.r = { ...was.r, eta: Math.max(0, was.r.eta - (now - was.tick) / 1000) };
+        was.tick = now;
+      }
     });
-    // forget a vehicle only after it has stopped concerning me for 6 s (gone past, left my route, or offline)
-    tracked.forEach((t, id) => { if (now - t.seen > 6000) { tracked.delete(id); spokenAt.delete(id); } });
+    // forget a vehicle only when it has really stopped concerning me: no meeting for 60 s, or no position for 90 s
+    tracked.forEach((t, id) => { if (now - t.seen > 60000 || now - t.live > 90000) { tracked.delete(id); spokenAt.delete(id); } });
     const rank = { approaching: 0, route: 1, infront: 2 };
     lastHits = [...tracked.values()].sort((a, b) => rank[a.r.kind] - rank[b.r.kind] || a.r.eta - b.r.eta);
     if (!lastHits.length) { if (Date.now() > passedUntil) hide(); return; }

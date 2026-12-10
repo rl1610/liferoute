@@ -338,6 +338,7 @@ LR.emergency = (() => {
     LR.ui.speak(`Emergency navigation started. ${fmtMin(r.eta)} minutes to ${dest.name}. Signal priority requested along the route.`);
     map.setView(me, 16);
     renderNavSheet();
+    startTicker();
     requestAnimationFrame(drive);
   }
 
@@ -508,15 +509,34 @@ LR.emergency = (() => {
     if (btn) btn.disabled = false;
   }
 
+  /**
+   * The vehicle keeps driving and reporting its position even when this tab is
+   * in the background (browsers pause animation frames there): a small worker
+   * ticks once a second and moves it on while the tab is hidden.
+   */
+  let ticker = null;
+  function startTicker() {
+    if (ticker || !window.Worker) return;
+    try {
+      ticker = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 1000);'], { type: 'text/javascript' })));
+      ticker.onmessage = () => { if (nav && document.hidden) step(performance.now()); };
+    } catch { ticker = null; }
+  }
+
   function drive(now) {
     if (!nav) return;
-    const dt = Math.min(0.5, (now - nav.last) / 1000);
+    if (step(now) && nav) requestAnimationFrame(drive);
+  }
+
+  /** One step of navigation; false when the trip has ended. */
+  function step(now) {
+    const dt = Math.min(document.hidden ? 2 : 0.5, Math.max(0, (now - nav.last) / 1000));
     nav.last = now;
     if (!nav.gps) nav.m += 18 * 2 * dt;         // demo drive (time runs 2× faster); live GPS moves it otherwise
     const a = LR.geo.along(nav.route.line, nav.m);
     const b = LR.geo.along(nav.route.line, nav.m + 25);
     if (!nav.gps) { me = a.p; drawMe(); }
-    if (!nav.userPanned) map.panTo(me, { animate: false });
+    if (!nav.userPanned && !document.hidden) map.panTo(me, { animate: false });
     updateBanner();
     updateSignals();
     if (Math.round(nav.m) % 60 < 2) renderNavSheetLite();
@@ -535,8 +555,8 @@ LR.emergency = (() => {
       checkTraffic();
       drawTraffic();
     }
-    if (nav.gps ? LR.geo.dist(me, dest.p) < 40 : a.done) { arrive(); return; }
-    requestAnimationFrame(drive);
+    if (nav.gps ? LR.geo.dist(me, dest.p) < 40 : a.done) { arrive(); return false; }
+    return true;
   }
 
   function renderNavSheetLite() {

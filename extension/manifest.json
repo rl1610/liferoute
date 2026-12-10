@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "LifeRoute for Google Maps",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Spoken emergency-vehicle alerts on Google Maps for drivers in Mauritius: warns you when an ambulance, fire engine or other emergency vehicle will use your route. No app to install. Prototype.",
   "permissions": [
     "storage",
