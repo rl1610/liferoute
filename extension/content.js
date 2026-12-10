@@ -117,7 +117,7 @@
   }
   // the driver's real location (the browser asks once for Google Maps)
   try {
-    navigator.geolocation.watchPosition((pos) => { gps = [pos.coords.latitude, pos.coords.longitude]; }, () => {}, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+    navigator.geolocation.watchPosition((pos) => { gps = [pos.coords.latitude, pos.coords.longitude]; noteGps(gps); }, () => {}, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
   } catch { /* no location: use the start of the directions */ }
 
   // ---------- banner ----------
@@ -211,20 +211,23 @@
     const more = n > 1 ? ` (${n} on your route)` : '';
     const from = compass(me, v.p);
     let title, sub, say;
-    if (r.kind === 'approaching') {
-      const advice = r.critical ? 'Keep left, slow down and give way now.' : 'Keep left and give way when it reaches you.';
-      title = r.critical ? `${Word} very close · give way now` : `${Word} coming your way · ${minText(r.eta)}`;
-      sub = `${kmShort(r.road)} away by road, coming from the ${from}${more}. ${advice}`;
-      say = r.critical ? `Attention. The ${word} is very close, coming from the ${from}. ${advice}`
-        : `Attention. ${n > 1 ? `${NUM[n] || n} emergency vehicles are` : `An ${word === 'fire engine' ? 'fire engine' : word} is`} coming your way, about ${minSay(r.eta)} away, from the ${from}. ${advice}`;
-    } else if (r.kind === 'infront') {
+    const An = n > 1 ? `${NUM[n] || n} emergency vehicles` : word === 'ambulance' ? 'An ambulance' : word === 'fire engine' ? 'A fire engine' : 'An emergency vehicle';
+    const heavyTip = 'Traffic is heavy there: start making a clear lane now. Move left and do not block junctions.';
+    if (r.kind === 'infront') {
       title = `${Word} on your route ahead of you`;
       sub = `${kmShort(r.straight)} ahead, going the same way${more}. Do not overtake; keep your distance.`;
       say = `The ${word} is on your route ahead of you. Do not overtake; keep your distance.`;
+    } else if (r.critical) {
+      title = `${Word} very close · give way now`;
+      sub = `${kmShort(r.road)} away, coming from the ${from}${more}. Keep left, slow down and give way now.`;
+      say = `Attention. The ${word} is very close, coming from the ${from}. Keep left, slow down and give way now.`;
     } else {
-      title = `${Word} will use your route · in ${minText(r.eta)}`;
-      sub = `It joins your route ${kmShort(r.joinFromMe)} ahead of you and uses ${kmShort(r.overlap)} of it${more}. Consider another route, or keep left and give way.`;
-      say = `Attention. ${n > 1 ? `${NUM[n] || n} emergency vehicles` : `An ${word}`} will use your route in about ${minSay(r.eta)}, ${km(r.joinFromMe)} ahead of you. Consider another route, or keep left and give way.`;
+      const how = r.dir === 'same' ? 'will catch up with you' : r.dir === 'opposite' ? 'will pass you coming the other way' : 'will reach you';
+      const where = r.meetFromMe < 150 ? 'where you are' : `about ${kmShort(r.meetFromMe)} along your route`;
+      const advice = r.heavy ? heavyTip : r.dir === 'opposite' ? 'Keep to your lane and let it through.' : 'Keep left and give way when it reaches you, or take another route.';
+      title = `${Word} ${how} · in ${minText(r.eta)}`;
+      sub = `${where[0].toUpperCase()}${where.slice(1)}${more}. ${advice}`;
+      say = `Attention. ${An} ${how} in about ${minSay(r.eta)}, ${r.meetFromMe < 150 ? 'where you are' : `${km(r.meetFromMe)} along your route`}. ${advice}`;
     }
     say = say.replace('An ambulance', 'An ambulance').replace('An fire engine', 'A fire engine').replace('An emergency', 'An emergency');
     el.querySelector('.lr-title').textContent = title;
@@ -288,10 +291,47 @@
     return [rect.left + rect.width / 2 + wx(p[1]) - wx(v.c[1]), rect.top + rect.height / 2 + wy(p[0]) - wy(v.c[0])];
   }
 
-  const SIREN = '<path d="M7 18v-6a5 5 0 1 1 10 0v6"/><path d="M5 21a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2z"/><path d="M21 12h1"/><path d="M18.5 4.5 18 5"/><path d="M2 12h1"/><path d="M12 2v1"/><path d="m4.929 4.929.707.707"/><path d="M12 12v6"/>';
+  // Lucide "ambulance" and "flame" icons
+  const AMBULANCE = '<path d="M10 10H6"/><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.28a1 1 0 0 0-.684-.948l-1.923-.641a1 1 0 0 1-.578-.502l-1.539-3.076A1 1 0 0 0 16.382 8H14"/><path d="M8 8v4"/><path d="M9 18h6"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/>';
+  const FLAME = '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>';
   let moving = false, moveT = null;
 
-  const marks = new Map();   // vehicle id -> marker element
+  const marks = new Map();   // vehicle id -> { el, fix: { p, t, ahead, speed } }
+  let view = null, rectNow = null, visBox = null;
+
+  /** Where the vehicle is now: its last reported position, moved on along its route at its measured speed. */
+  function pointAlong(line, m) {
+    for (let i = 1; i < line.length; i++) {
+      const d = dist(line[i - 1], line[i]);
+      if (m <= d) { const t = d ? m / d : 0; return [line[i - 1][0] + (line[i][0] - line[i - 1][0]) * t, line[i - 1][1] + (line[i][1] - line[i - 1][1]) * t]; }
+      m -= d;
+    }
+    return line[line.length - 1];
+  }
+  function livePos(mk) {
+    const f = mk.fix;
+    if (!f.ahead || f.ahead.length < 2 || !f.speed) return f.p;
+    return pointAlong(f.ahead, f.speed * Math.min(4, (Date.now() - f.t) / 1000));
+  }
+
+  function place(mk, info) {
+    let xy = toScreen(livePos(mk), view, rectNow);
+    const { L, R, T, B } = visBox;
+    let edge = null;
+    if (!(xy[0] > L + 10 && xy[0] < R - 10 && xy[1] > T + 10 && xy[1] < B - 10)) {
+      // off-screen: pin it to the edge of the map, pointing at it
+      const Te = T + 90, Be = B - 60, Le = L + 50, Re = R - 70;   // clear of Google's search bar and buttons
+      const cx = (Le + Re) / 2, cy = (Te + Be) / 2, dx = xy[0] - cx, dy = xy[1] - cy;
+      const k = Math.min(((Re - Le) / 2) / Math.abs(dx || 1e-9), ((Be - Te) / 2) / Math.abs(dy || 1e-9));
+      xy = [cx + dx * k, cy + dy * k];
+      edge = (Math.atan2(dy, dx) * 180) / Math.PI;
+    }
+    mk.el.style.left = `${xy[0].toFixed(1)}px`; mk.el.style.top = `${xy[1].toFixed(1)}px`;
+    mk.el.classList.toggle('lr-edge', edge !== null);
+    if (edge !== null) mk.el.querySelector('.lr-ev-arrow').style.transform = `rotate(${edge.toFixed(0)}deg)`;
+  }
+
+  /** Draw the emergency vehicles that concern this driver (and only those) on the Google Maps map. */
   function drawVehicles() {
     let layer = document.getElementById(LAYER);
     if (!layer) {
@@ -308,66 +348,53 @@
       if (r.width > 40 && r.height > innerHeight * 0.5 && r.left < innerWidth / 2) left = Math.max(left, r.right);
     });
     layer.style.clipPath = left ? `inset(0 0 0 ${Math.round(left)}px)` : '';
-    const v = mapView();
-    if (!v || moving || !live.ok) { svg.innerHTML = ''; marks.forEach((m) => m.remove()); marks.clear(); return; }
-    const rect = mapRect();
-    const visL = Math.max(rect.left, left), visR = rect.left + rect.width, visT = rect.top, visB = rect.top + rect.height;
-    const inView = ([x, y]) => x > visL + 10 && x < visR - 10 && y > visT + 10 && y < visB - 10;
+    view = mapView();
+    if (!view || moving) { svg.innerHTML = ''; marks.forEach((m) => m.el.remove()); marks.clear(); return; }
+    rectNow = mapRect();
+    visBox = { L: Math.max(rectNow.left, left), R: rectNow.left + rectNow.width, T: rectNow.top, B: rectNow.top + rectNow.height };
     let paths = '';
     const seen = new Set();
-    const list = [...live.vehicles];
-    tracked.forEach((t, id) => { if (!list.some((x) => x.id === id)) list.push(t.v); });   // keep until it has gone past
-    list.forEach((ev) => {
+    tracked.forEach(({ v: ev, r: info }, id) => {
       if (ev.kind === 'police' || !ev.p) return;
-      const info = tracked.get(ev.id)?.r;
       const name = ev.kind === 'fire' ? 'Fire engine' : 'Ambulance';
-      const label = !info ? name : info.kind === 'infront' ? `${name} · ahead of you` : `${name} · ${minText(info.eta)}`;
+      const label = info.kind === 'infront' ? `${name} · ahead of you` : `${name} · ${minText(info.eta)}`;
       if (ev.ahead && ev.ahead.length > 1) {
-        const pts = ev.ahead.map((p) => toScreen(p, v, rect).map((n) => n.toFixed(1)).join(',')).join(' ');
+        const pts = ev.ahead.map((p) => toScreen(p, view, rectNow).map((n) => n.toFixed(1)).join(',')).join(' ');
         paths += `<polyline points="${pts}" class="lr-ev-glow"/><polyline points="${pts}" class="lr-ev-path"/>`;
       }
-      let xy = toScreen(ev.p, v, rect);
-      let edge = null;
-      if (!inView(xy)) {
-        if (!info) return;
-        // off-screen but on its way to me: pin it to the edge of the map, pointing at it
-        const T = visT + 90, B = visB - 60, Lm = visL + 50, R = visR - 70;   // clear of Google's search bar and buttons
-        const cx = (Lm + R) / 2, cy = (T + B) / 2;
-        const dx = xy[0] - cx, dy = xy[1] - cy;
-        const kx = ((R - Lm) / 2) / Math.abs(dx || 1e-9), ky = ((B - T) / 2) / Math.abs(dy || 1e-9);
-        const kk = Math.min(kx, ky);
-        xy = [cx + dx * kk, cy + dy * kk];
-        edge = (Math.atan2(dy, dx) * 180) / Math.PI;
-      }
-      seen.add(ev.id);
-      let el = marks.get(ev.id);
-      if (!el) {
-        el = document.createElement('div');
-        el.className = `lr-ev ${ev.kind === 'fire' ? 'lr-fire' : ''}`;
-        el.innerHTML = `<span class="lr-ev-arrow"></span><span class="lr-ev-dot"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${SIREN}</svg></span>
-          <span class="lr-ev-label"></span>`;
-        el.style.transition = 'none';
-        el.style.left = `${xy[0].toFixed(1)}px`; el.style.top = `${xy[1].toFixed(1)}px`;
+      seen.add(id);
+      let mk = marks.get(id);
+      if (!mk) {
+        const el = document.createElement('div');
+        el.className = `lr-ev lr-concern ${ev.kind === 'fire' ? 'lr-fire' : ''}`;
+        el.innerHTML = `<span class="lr-ev-arrow"></span><span class="lr-ev-dot"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ev.kind === 'fire' ? FLAME : AMBULANCE}</svg></span><span class="lr-ev-label"></span>`;
         layer.appendChild(el);
-        marks.set(ev.id, el);
-        requestAnimationFrame(() => { el.style.transition = ''; });
-      } else {
-        el.style.left = `${xy[0].toFixed(1)}px`; el.style.top = `${xy[1].toFixed(1)}px`;
+        mk = { el, fix: { p: ev.p, t: Date.now(), ahead: ev.ahead, speed: 0 } };
+        marks.set(id, mk);
+      } else if (mk.fix.p[0] !== ev.p[0] || mk.fix.p[1] !== ev.p[1]) {
+        // new position: measure its real speed, keep moving it smoothly from here
+        const now = Date.now();
+        const sp = dist(mk.fix.p, ev.p) / Math.max(0.5, (now - mk.fix.t) / 1000);
+        mk.fix = { p: ev.p, t: now, ahead: ev.ahead, speed: Math.min(45, mk.fix.speed ? mk.fix.speed * 0.5 + sp * 0.5 : sp) };
       }
-      el.querySelector('.lr-ev-label').textContent = label;
-      el.classList.toggle('lr-edge', edge !== null);
-      el.classList.toggle('lr-concern', !!info);
-      if (edge !== null) el.querySelector('.lr-ev-arrow').style.transform = `rotate(${edge.toFixed(0)}deg)`;
+      mk.el.querySelector('.lr-ev-label').textContent = label;
+      place(mk, info);
     });
-    marks.forEach((el, id) => { if (!seen.has(id)) { el.remove(); marks.delete(id); } });
+    marks.forEach((mk, id) => { if (!seen.has(id)) { mk.el.remove(); marks.delete(id); } });
     svg.innerHTML = paths;
   }
+
+  // move the icons smoothly between updates
+  (function animate() {
+    if (view && !moving && marks.size) marks.forEach((mk) => place(mk));
+    requestAnimationFrame(animate);
+  })();
 
   // hide the drawing while the map is being dragged or zoomed; redraw when it settles
   function startMove() {
     moving = true;
     const layer = document.getElementById(LAYER);
-    if (layer) { layer.querySelector('svg').innerHTML = ''; marks.forEach((m) => m.remove()); marks.clear(); }
+    if (layer) { layer.querySelector('svg').innerHTML = ''; marks.forEach((m) => m.el.remove()); marks.clear(); }
     clearTimeout(moveT);
     moveT = setTimeout(() => { moving = false; drawVehicles(); }, 700);
   }
@@ -382,51 +409,108 @@
   addEventListener('resize', () => drawVehicles());
 
   // ---------- the check ----------
-  const NOTIFY_S = 30 * 60;   // tell drivers when the vehicle is 30 minutes or less away
-  /** Road distance along `line` from its start to the point nearest p (index idx). */
-  function along(line, idx, p) {
-    let s = 0;
-    for (let i = 0; i < idx; i++) s += dist(line[i], line[i + 1]);
-    return s + dist(line[idx], p);
+  /**
+   * Will this emergency vehicle and the driver actually meet, and when?
+   * Both are moving: the vehicle along its route at its average speed (which
+   * already includes traffic), the driver along their Google Maps route at the
+   * speed Google expects. For every stretch the two routes share, compare when
+   * each of them gets there. Where the vehicle arrives at the same time as the
+   * driver, or the order swaps (it catches up, or they cross), they meet.
+   * No meeting (the driver is already past, or long gone) = no alert.
+   */
+  const MEET_S = 25;           // arriving within 25 s of each other counts as meeting
+  const CLOSE_S = 45, CLOSE_M = 700;
+  const windowFor = (heavy) => (heavy ? 40 : 30) * 60;   // heavy traffic: warn earlier
+
+  function cumulative(line) {
+    const c = [0];
+    for (let i = 1; i < line.length; i++) c.push(c[i - 1] + dist(line[i - 1], line[i]));
+    return c;
+  }
+  /** Traffic level (0-3) the vehicle reported around point i of its route. */
+  function trafficAt(v, i) {
+    let lv = 0;
+    (v.jams || []).forEach(([k, l]) => { if (Math.abs(k - i) <= 8) lv = Math.max(lv, l); });
+    return lv;
+  }
+  /** The driver's speed (m/s): from their movement, else Google's travel time for the route, else 11 m/s. */
+  let gpsSpeed = 0, firstFixAt = 0;
+  /** Location shows the driver has not moved for 20 s or more. */
+  function driverStopped() { return gps && firstFixAt && Date.now() - firstFixAt > 20000 && gpsSpeed < 1; }
+  function driverPace() {
+    if (gpsSpeed > 3) return gpsSpeed;
+    if (myRoute && googleTime > 60) return Math.min(30, Math.max(4, cumulative(myRoute).pop() / googleTime));
+    return 11;
   }
 
-  /**
-   * How an emergency vehicle concerns the driver, or null:
-   *  approaching: I am on its route ahead of it (it will pass me);
-   *  route:       it will use part of my route ahead of me;
-   *  infront:     it is already on my route in front of me, going my way.
-   * eta: seconds until it reaches me / my route, from its average speed.
-   */
   function relation(v, me) {
     if (!v.ahead || v.ahead.length < 2) return null;
-    const pace = v.pace > 1 ? v.pace : 14;
+    const paceA = v.pace > 1 ? v.pace : 14;
     const straight = dist(me, v.p);
+    const cumA = cumulative(v.ahead);
     const onIts = nearest(me, v.ahead);
-    if (onIts.d < ON_ROUTE_M) {
-      const road = along(v.ahead, onIts.idx, me);
-      const eta = road / pace;
-      if (eta > NOTIFY_S) return null;
-      return { kind: 'approaching', road, eta, straight, critical: road < CRITICAL_M || eta < 45 };
+    const meHit0 = myRoute ? nearest(me, myRoute) : null;
+    // no directions, the driver is stopped, or they are on its road but not on their own route: they stay where they are
+    if (!myRoute || driverStopped() || (onIts.d < ON_ROUTE_M && meHit0.d > 150)) {
+      if (onIts.d >= ON_ROUTE_M) return null;
+      const road = cumA[onIts.idx] + dist(v.ahead[onIts.idx], me);
+      const eta = road / paceA, heavy = trafficAt(v, onIts.idx) >= 2;
+      if (eta > windowFor(heavy)) return null;
+      return { kind: 'approaching', road, eta, straight, meetFromMe: 0, dir: 'here', heavy, critical: road < CLOSE_M || eta < CLOSE_S };
     }
-    if (!myRoute) return null;
-    const myIdx = nearest(me, myRoute).idx;
-    let overlap = 0, prevOn = false, joinI = -1, joinMine = -1;
+    const paceMe = driverPace();
+    const cumM = cumulative(myRoute);
+    const meHit = nearest(me, myRoute);
+    const s0 = cumM[meHit.idx] + dist(myRoute[meHit.idx], me);
+    // it is already on my route in front of me, going my way
+    const itOnMine = nearest(v.p, myRoute);
+    const next = v.ahead[Math.min(v.ahead.length - 1, 5)];
+    if (itOnMine.d < OVERLAP_M && itOnMine.idx > meHit.idx && nearest(next, myRoute).idx >= itOnMine.idx) {
+      return { kind: 'infront', eta: 0, road: 0, straight, meetFromMe: 0 };
+    }
+    // shared points: when does each of us get there?
+    let prev = null, meet = null;
     for (let i = 0; i < v.ahead.length; i++) {
       const h = nearest(v.ahead[i], myRoute);
-      const on = h.d < OVERLAP_M && h.idx >= myIdx - 1;
-      if (on && joinI < 0) { joinI = i; joinMine = h.idx; }
-      if (on && prevOn) overlap += dist(v.ahead[i - 1], v.ahead[i]);
-      prevOn = on;
+      if (h.d >= OVERLAP_M) { prev = null; continue; }
+      const sM = cumM[h.idx] + dist(myRoute[h.idx], v.ahead[i]) - s0;
+      if (sM < -30) { prev = null; continue; }           // behind me on my route
+      const tA = cumA[i] / paceA, tC = Math.max(0, sM) / paceMe;
+      const f = tA - tC;
+      if (Math.abs(f) <= MEET_S || (prev && Math.sign(prev.f) !== Math.sign(f))) {
+        const dir = prev ? (h.idx >= prev.mi ? 'same' : 'opposite') : (sM < 150 ? 'here' : 'same');
+        meet = { i, tA, sM: Math.max(0, sM), mi: h.idx, dir };
+        break;
+      }
+      prev = { f, mi: h.idx };
     }
-    if (overlap < MIN_OVERLAP || joinI < 0) return null;
-    const itOnMine = nearest(v.p, myRoute);
-    if (itOnMine.d < OVERLAP_M && itOnMine.idx > myIdx) return { kind: 'infront', eta: 0, road: 0, straight, overlap };
-    const road = along(v.ahead, Math.max(0, joinI - 1), v.ahead[joinI]);
-    const eta = road / pace;
-    if (eta > NOTIFY_S) return null;
-    const meOnRoute = nearest(me, myRoute).d < 150;
-    const joinFromMe = meOnRoute ? Math.max(0, along(myRoute, joinMine, myRoute[joinMine]) - along(myRoute, myIdx, me)) : dist(me, myRoute[joinMine]);
-    return { kind: 'route', road, eta, straight, overlap, joinFromMe };
+    if (!meet) return null;
+    const heavy = trafficAt(v, meet.i) >= 2;
+    const eta = Math.max(meet.tA, 0);
+    if (eta > windowFor(heavy)) return null;
+    const road = cumA[meet.i];
+    const kind = onIts.d < ON_ROUTE_M ? 'approaching' : 'route';
+    return { kind, road, eta, straight, meetFromMe: meet.sM, dir: kind === 'approaching' && meet.sM < 150 ? 'here' : meet.dir, heavy,
+      critical: (meet.sM < 300 && (road < CLOSE_M || eta < CLOSE_S)) };
+  }
+
+  // Google's travel time for the selected route (from the directions panel), to estimate the driver's speed
+  let googleTime = 0;
+  function readGoogleTime() {
+    const el = document.querySelector('[id^="section-directions-trip-0"]') || document.querySelector('[data-trip-index="0"]');
+    const t = el ? el.innerText : '';
+    const m = t.match(/(?:(\d+)\s*(?:hr|h)\s*)?(\d+)\s*min/);
+    googleTime = m ? (Number(m[1] || 0) * 60 + Number(m[2])) * 60 : 0;
+  }
+  // the driver's speed from their own movement (GPS)
+  let lastFix = null;
+  function noteGps(p) {
+    const now = Date.now();
+    if (lastFix && now - lastFix.t > 3000) {
+      const sp = dist(lastFix.p, p) / ((now - lastFix.t) / 1000);
+      gpsSpeed = gpsSpeed ? gpsSpeed * 0.6 + sp * 0.4 : sp;
+      lastFix = { p, t: now };
+    } else if (!lastFix) { lastFix = { p, t: now }; firstFixAt = now; }
   }
 
   // a vehicle that concerns the driver stays on the alert and the map until it has gone past
@@ -449,6 +533,7 @@
 
   function check() {
     updateRoute();
+    readGoogleTime();
     status();
     if (Date.now() < demoUntil) return;          // a demo alert from the pop-up is showing
     const me = driverPosition();
@@ -458,7 +543,8 @@
       const r = relation(v, me);
       const was = tracked.get(v.id);
       // it was coming towards me and now it is not: it has gone past
-      if (was && was.r.kind === 'approaching' && (!r || r.kind !== 'approaching') && dist(me, v.p) < 2000) {
+      // it was about to reach me and now it no longer concerns me, or it is in front of me: it has gone past
+      if (was && was.r.kind !== 'infront' && was.r.eta < 120 && (!r || r.kind === 'infront') && dist(me, v.p) < 2500) {
         passed(v);
         tracked.delete(v.id);
         passedIds.set(v.id, now);
@@ -502,7 +588,7 @@
       const fake = [me0[0] + (a.critical ? 0.002 : -0.03), me0[1] + 0.003];
       const hit = { v: { id: 'demo', kind: 'ambulance', p: fake, ahead: [fake, me0] },
         r: a.critical ? { kind: 'approaching', road: 250, eta: 20, straight: 250, critical: true }
-                      : { kind: 'route', road: 7000, eta: 9 * 60, straight: 3300, overlap: 1200, joinFromMe: 900 } };
+                      : { kind: 'route', road: 7000, eta: 9 * 60, straight: 3300, meetFromMe: 900, dir: 'same', heavy: false } };
       spokenAt.delete('demo');
       radar(me0, [hit]);
       show([hit], me0);

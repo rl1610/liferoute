@@ -58,6 +58,9 @@ BEGIN
   SELECT COUNT(*) INTO n FROM user_tab_columns WHERE table_name = 'LR_LIVE' AND column_name = 'PACE';
   IF n = 0 THEN EXECUTE IMMEDIATE 'ALTER TABLE lr_live ADD (pace NUMBER(6,2))'; END IF;
   EXECUTE IMMEDIATE 'ALTER TABLE lr_live MODIFY (unit_id VARCHAR2(30))';   -- unit + session
+  -- traffic along the route ahead: [[point index, level 1-3], ...] from the road cameras
+  SELECT COUNT(*) INTO n FROM user_tab_columns WHERE table_name = 'LR_LIVE' AND column_name = 'JAMS';
+  IF n = 0 THEN EXECUTE IMMEDIATE 'ALTER TABLE lr_live ADD (jams VARCHAR2(4000))'; END IF;
 END;
 /
 
@@ -231,6 +234,10 @@ CREATE OR REPLACE PACKAGE BODY liferoute_live AS
     l_dest  VARCHAR2(100);
     l_eta   NUMBER;
     l_pace  NUMBER;
+    l_jams  VARCHAR2(4000);
+    l_ja    JSON_ARRAY_T;
+    l_jo    JSON_ARRAY_T := JSON_ARRAY_T();
+    l_pair  JSON_ARRAY_T;
   BEGIN
     l_in := body_json(p_body);
     l_id := live_key(l_in.get_string('token'));
@@ -245,12 +252,25 @@ CREATE OR REPLACE PACKAGE BODY liferoute_live AS
     l_dest := SUBSTR(l_in.get_string('dest'), 1, 100);
     l_eta := l_in.get_number('eta');
     l_pace := LEAST(60, GREATEST(0, NVL(l_in.get_number('pace'), 0)));
+    l_ja := l_in.get_array('jams');
+    IF l_ja IS NOT NULL THEN
+      BEGIN
+        FOR i IN 0 .. LEAST(l_ja.get_size, 150) - 1 LOOP
+          l_pair := JSON_ARRAY_T();
+          l_pair.append(TRUNC(TREAT(l_ja.get(i) AS JSON_ARRAY_T).get_number(0)));
+          l_pair.append(LEAST(3, GREATEST(0, TRUNC(TREAT(l_ja.get(i) AS JSON_ARRAY_T).get_number(1)))));
+          l_jo.append(l_pair);
+        END LOOP;
+        l_jams := SUBSTR(l_jo.to_string, 1, 4000);
+      EXCEPTION WHEN OTHERS THEN l_jams := NULL;
+      END;
+    END IF;
     UPDATE lr_live SET lat = l_lat, lng = l_lng, heading = l_head, ahead = l_ahead,
-           dest = l_dest, eta = l_eta, pace = l_pace, updated = SYSTIMESTAMP
+           dest = l_dest, eta = l_eta, pace = l_pace, jams = l_jams, updated = SYSTIMESTAMP
      WHERE unit_id = l_id;
     IF SQL%ROWCOUNT = 0 THEN
-      INSERT INTO lr_live (unit_id, lat, lng, heading, ahead, line, dest, eta, pace)
-      VALUES (l_id, l_lat, l_lng, l_head, l_ahead, l_line, l_dest, l_eta, l_pace);
+      INSERT INTO lr_live (unit_id, lat, lng, heading, ahead, line, dest, eta, pace, jams)
+      VALUES (l_id, l_lat, l_lng, l_head, l_ahead, l_line, l_dest, l_eta, l_pace, l_jams);
     ELSIF l_line IS NOT NULL THEN
       UPDATE lr_live SET line = l_line WHERE unit_id = l_id;
     END IF;
@@ -325,6 +345,7 @@ CREATE OR REPLACE PACKAGE BODY liferoute_live AS
       l_v.put('p', l_p);
       l_v.put('heading', r.heading);
       l_v.put('pace', r.pace);
+      IF r.jams IS NOT NULL THEN l_v.put('jams', JSON_ARRAY_T.parse(r.jams)); END IF;
       l_v.put('age', r.age);
       IF r.ahead IS NOT NULL THEN l_v.put('ahead', JSON_ARRAY_T.parse(r.ahead)); END IF;
       IF l_crew THEN

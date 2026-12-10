@@ -38,8 +38,8 @@ LR.bus = (() => {
     const t = token();
     if (!t || Date.now() - lastSent < 1500) return;
     lastSent = Date.now();
-    const { ahead, pace } = aheadForDrivers(v);
-    const body = { token: t, p: v.p.map((x) => Math.round(x * 1e6) / 1e6), heading: Math.round(v.heading || 0), ahead, pace, dest: v.dest, eta: Math.round(v.eta || 0) };
+    const { ahead, pace, jams } = aheadForDrivers(v);
+    const body = { token: t, p: v.p.map((x) => Math.round(x * 1e6) / 1e6), heading: Math.round(v.heading || 0), ahead, pace, jams, dest: v.dest, eta: Math.round(v.eta || 0) };
     const key = v.line ? `${v.line.length}:${v.line[0]}:${v.line[v.line.length - 1]}` : '';
     if (v.line && (key !== lastLineKey || Math.random() < 0.05)) body.line = simplify(v.line);
     try {
@@ -198,7 +198,10 @@ LR.bus = (() => {
     const step = Math.max(1, Math.ceil(out.length / 390));
     const thin = out.filter((_, i) => i % step === 0);
     if (thin[thin.length - 1] !== out[out.length - 1]) thin.push(out[out.length - 1]);
-    return { ahead: thin, pace: Math.round(pace * 10) / 10 };
+    // traffic seen by the road cameras along that route: [[point index, level 1-3], ...]
+    const jams = [];
+    thin.forEach((p, i) => { const lv = LR.ai.factorAt(p).level; if (lv) jams.push([i, lv]); });
+    return { ahead: thin, pace: Math.round(pace * 10) / 10, jams: jams.slice(0, 150) };
   }
 
   /** The next `max` metres of a vehicle's route, starting at the vehicle. */
