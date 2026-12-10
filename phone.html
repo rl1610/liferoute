@@ -27,12 +27,13 @@
       </div>
     </header>
 
-    <p class="body-lg">Your phone speaks up when an ambulance or fire engine is going to reach you on your way, even when Chrome is closed. Keep using Google Maps as usual.</p>
+    <p class="body-lg">Your phone tells you out loud when an ambulance or fire engine is going to reach you on your way. Keep using Google Maps as usual.</p>
 
     <section class="card ph__step" id="s1">
       <div class="ph__num">1</div>
       <div class="ph__body">
         <h2 class="title-md">Turn on alerts</h2>
+        <p class="body-md muted">Alerts arrive even when Chrome is closed: your phone rings, vibrates and shows the message.</p>
         <div id="s1-body"></div>
       </div>
     </section>
@@ -40,24 +41,14 @@
     <section class="card ph__step" id="s2">
       <div class="ph__num">2</div>
       <div class="ph__body">
-        <h2 class="title-md">Make the alert speak</h2>
-        <p class="body-md">Set LifeRoute's notification sound to our voice message. Then, with Chrome closed, your phone says <i>"Attention. An emergency vehicle is coming your way. Keep left, and give way."</i></p>
+        <h2 class="title-md">Voice alerts while you drive</h2>
+        <p class="body-md">Tap <b>Start</b> before you drive. LifeRoute then <b>speaks every alert</b>, with the minutes left, even with the <b>screen locked</b> or <b>Google Maps</b> in front. Leave Chrome running in the background (do not swipe it away).</p>
+        <button class="button-primary button-with-icon" id="drive-btn" disabled><i data-lucide="volume-2"></i>Start voice alerts</button>
+        <p class="body-md muted" id="drive-msg"></p>
         <div class="button-row">
-          <a class="button-secondary button-with-icon" href="audio/liferoute-alert.wav" download="LifeRoute alert.wav"><i data-lucide="download"></i>Download the voice</a>
-          <button class="button-secondary button-with-icon" id="play-voice"><i data-lucide="volume-2"></i>Listen</button>
+          <button class="button-secondary button-with-icon" id="play-voice"><i data-lucide="play"></i>Hear an example</button>
+          <button class="button-secondary button-with-icon" id="test-btn" disabled><i data-lucide="bell-ring"></i>Test alert</button>
         </div>
-        <details class="how">
-          <summary class="label-lg">How to set it as the sound (1 minute)</summary>
-          <ol class="body-md">
-            <li>Turn alerts on (step 1) and download the voice.</li>
-            <li>Open your phone's <b>Settings → Apps → Chrome → Notifications</b>.</li>
-            <li>Under <b>Sites</b>, tap <b>rl1610.github.io</b>, then <b>Sound</b>.</li>
-            <li>Choose <b>LifeRoute alert</b> (if it is not listed: <b>Add</b> / <b>+</b> / <b>From device</b>, then pick it from <b>Downloads</b>).</li>
-            <li>Also turn on <b>Pop on screen</b> and set <b>Importance</b> to <b>Urgent</b> if your phone has them.</li>
-          </ol>
-          <p class="body-md muted">Samsung: Settings → Notifications → App notifications → Chrome → tap the site → Sound. Xiaomi: Settings → Notifications → Chrome → the site → Sound.</p>
-        </details>
-        <button class="button-primary button-with-icon" id="test-btn" disabled><i data-lucide="bell-ring"></i>Send me a test alert</button>
         <p class="body-md muted" id="test-msg"></p>
       </div>
     </section>
@@ -66,7 +57,7 @@
       <div class="ph__num">3</div>
       <div class="ph__body">
         <h2 class="title-md">Your usual trips</h2>
-        <p class="body-md">LifeRoute warns you when an emergency vehicle will meet you on a trip you make, at the time you usually make it.</p>
+        <p class="body-md">With voice alerts off, LifeRoute still warns you when an emergency vehicle will meet you on a trip you make, at the time you usually make it.</p>
         <div id="trips"></div>
         <button class="button-secondary button-with-icon" id="add-trip" disabled><i data-lucide="plus"></i>Add a trip</button>
         <form class="trip-form" id="trip-form" hidden>
@@ -92,19 +83,30 @@
       </div>
     </section>
 
-    <section class="card ph__step" id="s4">
-      <div class="ph__num">4</div>
+    <section class="card ph__step ph__demo" id="s-demo">
+      <div class="ph__num"><i data-lucide="ambulance"></i></div>
       <div class="ph__body">
-        <h2 class="title-md">Driving now? (optional)</h2>
-        <p class="body-md">Keep this page open while you drive: LifeRoute then uses your real position and reads every update aloud, with the minutes left.</p>
-        <button class="button-secondary button-with-icon" id="drive-btn" disabled><i data-lucide="navigation"></i>I'm driving now</button>
-        <p class="body-md muted" id="drive-msg"></p>
+        <h2 class="title-md">Demo: send an ambulance to me</h2>
+        <p class="body-md">For a presentation with one phone. A demo ambulance sets off on real roads and drives to where you are, like a real crew. Your phone warns you as it gets closer, until it has passed. It also shows on the LifeRoute website and in the Google Maps extension.</p>
+        <span class="label-sm">It reaches me in</span>
+        <div class="days" id="demo-mins" role="group" aria-label="Minutes until the ambulance reaches you">
+          <button type="button" class="chip" data-s="120" aria-pressed="false">2 min</button>
+          <button type="button" class="chip" data-s="180" aria-pressed="true">3 min</button>
+          <button type="button" class="chip" data-s="300" aria-pressed="false">5 min</button>
+          <button type="button" class="chip" data-s="600" aria-pressed="false">10 min</button>
+        </div>
+        <button class="button-primary button-with-icon" id="demo-btn" disabled><i data-lucide="siren"></i>Send the demo ambulance</button>
+        <p class="body-md muted" id="demo-msg" aria-live="polite"></p>
+        <div class="button-row" id="demo-run" hidden>
+          <button class="button-secondary button-with-icon" id="demo-map"><i data-lucide="map"></i>Watch it on the map</button>
+          <button class="button-secondary button-with-icon" id="demo-stop"><i data-lucide="square"></i>Stop the demo</button>
+        </div>
       </div>
     </section>
 
     <div class="alert alert-info">
       <i data-lucide="battery-warning"></i>
-      <p class="body-md">So alerts arrive when Chrome is closed: <b>Settings → Apps → Chrome → Battery → Unrestricted</b> (Xiaomi: <b>No restrictions</b>, and allow <b>Autostart</b>).</p>
+      <p class="body-md">So alerts and the voice keep working in the background: <b>Settings → Apps → Chrome → Battery → Unrestricted</b> (Xiaomi: <b>No restrictions</b>, and allow <b>Autostart</b>). Keep the media volume up.</p>
     </div>
     <p class="body-md muted ph__foot">Prototype for the WFEO 2027 hackathon. Your trips are only used to warn you. <a href="./">LifeRoute home</a></p>
   </main>

@@ -43,3 +43,11 @@ body.light { background: var(--surface); color: var(--on-surface); }
 @media (prefers-reduced-motion: reduce) { .mk-ev { animation: none; } }
 .ph a.button-primary, .ph a.button-secondary { text-decoration: none; color: inherit; }
 .ph button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* demo for the jury */
+.ph__demo { border: 1px dashed var(--error); }
+.ph__demo .ph__num { background: var(--error); }
+.ph__demo .ph__num svg { width: 18px; height: 18px; }
+#demo-mins .chip[aria-pressed="true"] { background: var(--error); color: #fff; border-color: transparent; }
+.ph__live { display: flex; gap: 8px; align-items: center; color: #15803D; font-weight: 600; }
+.ph__live::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: #16A34A; box-shadow: 0 0 0 4px rgba(22, 163, 74, 0.2); }

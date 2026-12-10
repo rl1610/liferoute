@@ -7,8 +7,13 @@
 -- meet?" prediction as the Google Maps extension) and, when one will reach
 -- them, sends a push through the browser's free push service. The push has
 -- no content (nothing to encrypt): the phone asks /phone/inbox for the text.
--- Chrome shows it even when closed, with the sound the driver picked for
--- LifeRoute — our recorded voice message.
+-- Chrome shows it even when closed (ringing + vibrating); while the phone's
+-- voice mode is on, the page speaks it, also with the screen locked.
+--
+-- Demo for the jury (one phone): /phone/demo sends a demo ambulance along a
+-- real road route to the phone; the 2 s job "drive" moves it and publishes
+-- it in lr_live like a real crew, so it also shows on the website and in the
+-- Google Maps extension.
 --
 -- VAPID: push services require a signed sender token. The private key stays
 -- on the developer's computer; short-lived tokens are signed there in advance
@@ -22,6 +27,8 @@
 --   POST /ords/admin/liferoute/phone/inbox       {endpoint} | {id, secret}  -> latest alert
 --   POST /ords/admin/liferoute/phone/test        {id, secret}               (send a test alert)
 --   POST /ords/admin/liferoute/phone/unsubscribe {id, secret}
+--   POST /ords/admin/liferoute/phone/demo        {id, secret, line, here, seconds} -> {eta, speed, distance}
+--   POST /ords/admin/liferoute/phone/undemo      {id, secret}
 --
 -- Each statement ends with a line containing only "/".
 -- =====================================================================
@@ -87,6 +94,28 @@ CREATE TABLE IF NOT EXISTS lr_vapid (
 )
 /
 
+-- Demo for the jury: one demo ambulance per phone, driven by the server along a
+-- real road route to the phone's location (and a little beyond).
+CREATE TABLE IF NOT EXISTS lr_demo (
+  sub_id    VARCHAR2(32) PRIMARY KEY REFERENCES lr_push_sub(id) ON DELETE CASCADE,
+  unit_id   VARCHAR2(30) NOT NULL,
+  line      CLOB CHECK (line IS JSON),
+  len_m     NUMBER NOT NULL,
+  here_lat  NUMBER(9,6) NOT NULL,
+  here_lng  NUMBER(9,6) NOT NULL,
+  here_m    NUMBER NOT NULL,          -- distance along the route where the phone is
+  speed     NUMBER(6,2) NOT NULL,     -- m/s
+  started   TIMESTAMP DEFAULT SYSTIMESTAMP
+)
+/
+
+-- the demo unit: nobody can sign in with it (random PIN hash)
+MERGE INTO lr_units u
+USING (SELECT 'AMB-DEMO' id, 'ambulance' kind, 'SAMU ambulance (demo)' service FROM dual) s
+ON (u.id = s.id)
+WHEN NOT MATCHED THEN INSERT (id, kind, service, pin_hash) VALUES (s.id, s.kind, s.service, DBMS_CRYPTO.RANDOMBYTES(32))
+/
+
 MERGE INTO app_config a
 USING (SELECT 'VAPID_PUBLIC' k, 'BE0UAgQpyF6617Zn1umi-pqL90nJ8xIm-Vd9oe7ATKEiz8oMd--UpmKQQAEhaqat_COWbpJMmDYAIXtIXUtM76k' v FROM dual) s
 ON (a.key = s.k)
@@ -106,8 +135,12 @@ CREATE OR REPLACE PACKAGE liferoute_phone AUTHID DEFINER AS
   PROCEDURE inbox(p_body BLOB);
   PROCEDURE test(p_body BLOB);
   PROCEDURE unsubscribe(p_body BLOB);
+  PROCEDURE demo_start(p_body BLOB);
+  PROCEDURE demo_stop(p_body BLOB);
   -- run every 10 s by the scheduler
   PROCEDURE dispatch;
+  -- run every 2 s: moves the demo ambulances
+  PROCEDURE drive;
 END liferoute_phone;
 /
 
@@ -444,6 +477,7 @@ CREATE OR REPLACE PACKAGE BODY liferoute_phone AS
     FOR r IN (SELECT * FROM lr_push_note WHERE sub_id = l_sub AND created > SYSTIMESTAMP - INTERVAL '45' MINUTE
                ORDER BY created DESC FETCH FIRST 1 ROW ONLY) LOOP
       l_out.put('title', r.title); l_out.put('body', r.body); l_out.put('kind', r.kind);
+      l_out.put('at', TO_CHAR(r.created, 'YYYYMMDDHH24MISSFF3'));
       l_out.put('vehicle', r.vehicle); l_out.put('eta', r.eta);
       l_out.put('lat', r.lat); l_out.put('lng', r.lng);
       l_out.put('age', ROUND((CAST(SYSTIMESTAMP AS DATE) - CAST(r.created AS DATE)) * 86400));
@@ -473,6 +507,136 @@ CREATE OR REPLACE PACKAGE BODY liferoute_phone AS
     send(200, '{"ok":true}');
   EXCEPTION WHEN OTHERS THEN ROLLBACK; send_error;
   END unsubscribe;
+
+  -- ---------------------------------------------------------------- demo ambulance
+  /**
+   * {id, secret, line:[[lat,lng]...], here:[lat,lng], seconds}
+   * line: road route from the ambulance's start, through the phone, a little beyond.
+   * seconds: how long it takes to reach the phone.
+   */
+  PROCEDURE demo_start(p_body BLOB) IS
+    l_in   JSON_OBJECT_T := body_json(p_body);
+    l_sub  VARCHAR2(32);
+    l_arr  JSON_ARRAY_T;
+    l_line JSON_ARRAY_T := JSON_ARRAY_T();
+    l_pair JSON_ARRAY_T;
+    l_here JSON_ARRAY_T;
+    l_clob CLOB;
+    l_ln   line_t; l_c num_t;
+    l_hp   pt_t; d BINARY_DOUBLE; di PLS_INTEGER;
+    l_hm   NUMBER; l_secs NUMBER; l_speed NUMBER;
+    l_len  NUMBER; l_lat NUMBER; l_lng NUMBER;
+    l_unit VARCHAR2(30);
+    l_n    PLS_INTEGER;
+    l_out  JSON_OBJECT_T := JSON_OBJECT_T();
+  BEGIN
+    l_sub := auth(l_in);
+    SELECT COUNT(*) INTO l_n FROM lr_demo WHERE sub_id <> l_sub;
+    IF l_n >= 5 THEN fail(429, 'Too many demos are running. Try again in a few minutes.'); END IF;
+    l_arr := l_in.get_array('line');
+    IF l_arr IS NULL OR l_arr.get_size < 2 OR l_arr.get_size > 1000 THEN fail(400, 'Invalid route.'); END IF;
+    FOR i IN 0 .. l_arr.get_size - 1 LOOP
+      l_pair := JSON_ARRAY_T();
+      l_pair.append(ROUND(TREAT(l_arr.get(i) AS JSON_ARRAY_T).get_number(0), 5));
+      l_pair.append(ROUND(TREAT(l_arr.get(i) AS JSON_ARRAY_T).get_number(1), 5));
+      l_line.append(l_pair);
+    END LOOP;
+    l_clob := l_line.to_clob;
+    l_ln := load_line(l_clob); l_c := cumulative(l_ln);
+    l_here := l_in.get_array('here');
+    IF l_here IS NULL THEN fail(400, 'Position missing.'); END IF;
+    l_hp := pt(l_here.get_number(0), l_here.get_number(1));
+    IF l_hp.lat NOT BETWEEN -21 AND -19.5 OR l_hp.lng NOT BETWEEN 57 AND 58 THEN fail(400, 'The demo works in Mauritius only.'); END IF;
+    nearest(l_hp, l_ln, d, di);
+    IF d > 150 THEN fail(400, 'The route does not pass your position.'); END IF;
+    l_hm := l_c(di) + dist(l_ln(di), l_hp);
+    IF l_hm < 400 THEN fail(400, 'The route is too short.'); END IF;
+    l_hp := point_at(l_ln, l_c, l_hm);              -- the phone's position, on the road
+    l_secs := NVL(l_in.get_number('seconds'), 180);
+    IF l_secs < 60 OR l_secs > 1800 THEN fail(400, 'Choose between 1 and 30 minutes.'); END IF;
+    l_speed := ROUND(GREATEST(5, LEAST(35, l_hm / l_secs)), 2);
+    l_unit := 'AMB-DEMO#' || SUBSTR(l_sub, 1, 8);
+    DELETE FROM lr_live WHERE unit_id = l_unit;
+    DELETE FROM lr_push_state WHERE sub_id = l_sub AND vehicle = l_unit;
+    DELETE FROM lr_push_note WHERE sub_id = l_sub;
+    l_len := ROUND(l_c(l_c.COUNT)); l_lat := ROUND(l_hp.lat, 6); l_lng := ROUND(l_hp.lng, 6);
+    MERGE INTO lr_demo dm USING (SELECT l_sub sid FROM dual) x ON (dm.sub_id = x.sid)
+     WHEN MATCHED THEN UPDATE SET unit_id = l_unit, line = l_clob, len_m = l_len, here_lat = l_lat, here_lng = l_lng,
+                                  here_m = ROUND(l_hm), speed = l_speed, started = SYSTIMESTAMP
+     WHEN NOT MATCHED THEN INSERT (sub_id, unit_id, line, len_m, here_lat, here_lng, here_m, speed)
+                           VALUES (l_sub, l_unit, l_clob, l_len, l_lat, l_lng, ROUND(l_hm), l_speed);
+    COMMIT;
+    drive;
+    l_out.put('ok', TRUE);
+    l_out.put('eta', ROUND(l_hm / l_speed));
+    l_out.put('speed', l_speed);
+    l_out.put('distance', ROUND(l_hm));
+    send(200, l_out.to_clob);
+  EXCEPTION WHEN OTHERS THEN ROLLBACK; send_error;
+  END demo_start;
+
+  PROCEDURE demo_stop(p_body BLOB) IS
+    l_sub VARCHAR2(32);
+  BEGIN
+    l_sub := auth(body_json(p_body));
+    DELETE FROM lr_live WHERE unit_id = 'AMB-DEMO#' || SUBSTR(l_sub, 1, 8);
+    DELETE FROM lr_push_state WHERE sub_id = l_sub AND vehicle = 'AMB-DEMO#' || SUBSTR(l_sub, 1, 8);
+    DELETE FROM lr_demo WHERE sub_id = l_sub;
+    COMMIT;
+    send(200, '{"ok":true}');
+  EXCEPTION WHEN OTHERS THEN ROLLBACK; send_error;
+  END demo_stop;
+
+  /** Moves every demo ambulance to where it is now and publishes it like a real crew would. */
+  PROCEDURE drive IS
+    l_ln  line_t; l_c num_t;
+    m     BINARY_DOUBLE;
+    p     pt_t; nx pt_t;
+    l_ah  JSON_ARRAY_T; l_pr JSON_ARRAY_T;
+    l_rem PLS_INTEGER; l_step PLS_INTEGER; l_first PLS_INTEGER;
+    l_hd  NUMBER;
+    l_ahc CLOB;
+    l_unit VARCHAR2(30); l_line CLOB; l_speed NUMBER; l_lat NUMBER; l_lng NUMBER; l_eta NUMBER;
+  BEGIN
+    -- demo ambulances whose demo ended
+    DELETE FROM lr_live WHERE unit_id LIKE 'AMB-DEMO#%' AND unit_id NOT IN (SELECT unit_id FROM lr_demo);
+    FOR dm IN (SELECT d.*, EXTRACT(DAY FROM (SYSTIMESTAMP - d.started)) * 86400 + EXTRACT(HOUR FROM (SYSTIMESTAMP - d.started)) * 3600
+                          + EXTRACT(MINUTE FROM (SYSTIMESTAMP - d.started)) * 60 + EXTRACT(SECOND FROM (SYSTIMESTAMP - d.started)) secs
+                 FROM lr_demo d) LOOP
+      m := dm.secs * dm.speed;
+      IF m >= dm.len_m OR dm.secs > 3600 THEN
+        l_unit := dm.unit_id; DELETE FROM lr_live WHERE unit_id = l_unit;
+        l_unit := dm.sub_id; DELETE FROM lr_demo WHERE sub_id = l_unit;
+        COMMIT;
+        CONTINUE;
+      END IF;
+      l_ln := load_line(dm.line); l_c := cumulative(l_ln);
+      p := point_at(l_ln, l_c, m);
+      -- the road ahead (as a crew's app sends it): from here to the end, at most ~380 points
+      l_first := l_c.COUNT;
+      FOR i IN 1 .. l_c.COUNT LOOP IF l_c(i) > m THEN l_first := i; EXIT; END IF; END LOOP;
+      l_rem := l_c.COUNT - l_first + 1;
+      l_step := GREATEST(1, CEIL(l_rem / 380));
+      l_ah := JSON_ARRAY_T();
+      l_pr := JSON_ARRAY_T(); l_pr.append(ROUND(p.lat, 6)); l_pr.append(ROUND(p.lng, 6)); l_ah.append(l_pr);
+      FOR i IN l_first .. l_c.COUNT LOOP
+        IF MOD(i - l_first, l_step) = 0 OR i = l_c.COUNT THEN
+          l_pr := JSON_ARRAY_T(); l_pr.append(l_ln(i).lat); l_pr.append(l_ln(i).lng); l_ah.append(l_pr);
+        END IF;
+      END LOOP;
+      l_ahc := l_ah.to_clob;
+      nx := l_ln(l_first);
+      l_hd := ROUND(MOD(ATAN2((nx.lng - p.lng) * COS(p.lat * c_rad), nx.lat - p.lat) / c_rad + 360, 360), 1);
+      l_unit := dm.unit_id; l_line := dm.line; l_speed := dm.speed;
+      l_lat := ROUND(p.lat, 6); l_lng := ROUND(p.lng, 6); l_eta := ROUND((dm.len_m - m) / dm.speed);
+      MERGE INTO lr_live v USING (SELECT l_unit uid_ FROM dual) x ON (v.unit_id = x.uid_)
+       WHEN MATCHED THEN UPDATE SET lat = l_lat, lng = l_lng, heading = l_hd, ahead = l_ahc, line = l_line,
+                                    dest = 'Demo', eta = l_eta, pace = l_speed, jams = NULL, updated = SYSTIMESTAMP
+       WHEN NOT MATCHED THEN INSERT (unit_id, lat, lng, heading, ahead, line, dest, eta, pace, updated)
+                             VALUES (l_unit, l_lat, l_lng, l_hd, l_ahc, l_line, 'Demo', l_eta, l_speed, SYSTIMESTAMP);
+      COMMIT;
+    END LOOP;
+  END drive;
 
   -- ---------------------------------------------------------------- dispatcher
   FUNCTION mins_text(p_s NUMBER) RETURN VARCHAR2 IS
@@ -563,8 +727,13 @@ CREATE OR REPLACE PACKAGE BODY liferoute_phone AS
     FOR s IN (SELECT * FROM lr_push_sub) LOOP
       have := FALSE;
       trip.DELETE; tc.DELETE;
+      -- 0) demo for the jury: the phone waits where it started the demo (on the demo ambulance's road)
+      FOR dm IN (SELECT here_lat, here_lng FROM lr_demo WHERE sub_id = s.id) LOOP
+        me := pt(dm.here_lat, dm.here_lng); have := TRUE; pace_me := 0.5;
+      END LOOP;
+      IF have THEN NULL;
       -- 1) the driver's live position (page open in the last 3 min) …
-      IF s.pos_at > SYSTIMESTAMP - INTERVAL '3' MINUTE THEN
+      ELSIF s.pos_at > SYSTIMESTAMP - INTERVAL '3' MINUTE THEN
         me := pt(s.last_lat, s.last_lng); have := TRUE; pace_me := 0.5;
         FOR t IN (SELECT * FROM lr_push_trip WHERE sub_id = s.id AND SUBSTR(days, dow, 1) = '1'
                     AND now_min BETWEEN depart_min - 20 AND depart_min + duration_s / 60 + 30) LOOP
@@ -653,7 +822,9 @@ BEGIN
             SELECT 'pos', 'pos' FROM dual UNION ALL
             SELECT 'inbox', 'inbox' FROM dual UNION ALL
             SELECT 'test', 'test' FROM dual UNION ALL
-            SELECT 'unsubscribe', 'unsubscribe' FROM dual) LOOP
+            SELECT 'unsubscribe', 'unsubscribe' FROM dual UNION ALL
+            SELECT 'demo', 'demo_start' FROM dual UNION ALL
+            SELECT 'undemo', 'demo_stop' FROM dual) LOOP
     ORDS.DEFINE_TEMPLATE(p_module_name => 'liferoute.api', p_pattern => 'phone/' || p.pat);
     ORDS.DEFINE_HANDLER(p_module_name => 'liferoute.api', p_pattern => 'phone/' || p.pat, p_method => 'POST',
       p_source_type => ORDS.source_type_plsql, p_source => 'BEGIN liferoute_phone.' || p.proc || '(:body); END;');
@@ -671,5 +842,15 @@ BEGIN
     repeat_interval => 'FREQ=SECONDLY;INTERVAL=10',
     enabled         => TRUE,
     comments        => 'LifeRoute: phone alerts (web push) every 10 s');
+  BEGIN DBMS_SCHEDULER.drop_job('LR_PHONE_DEMO', force => TRUE); EXCEPTION WHEN OTHERS THEN NULL; END;
+  DBMS_SCHEDULER.create_job(
+    job_name        => 'LR_PHONE_DEMO',
+    job_type        => 'PLSQL_BLOCK',
+    job_action      => 'BEGIN liferoute_phone.drive; END;',
+    repeat_interval => 'FREQ=SECONDLY;INTERVAL=2',
+    enabled         => FALSE,
+    comments        => 'LifeRoute: moves the demo ambulances every 2 s');
+  DBMS_SCHEDULER.set_attribute('LR_PHONE_DEMO', 'logging_level', DBMS_SCHEDULER.logging_off);
+  DBMS_SCHEDULER.enable('LR_PHONE_DEMO');
 END;
 /

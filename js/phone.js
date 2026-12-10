@@ -2,13 +2,16 @@
  * LifeRoute phone alerts (Android, Chrome): free web push, no app.
  *
  * 1. Turn on alerts: the browser subscribes to push (Google's free push
- *    service) and the LifeRoute server stores the subscription.
- * 2. The driver sets LifeRoute's notification sound to our voice message.
- * 3. The driver saves their usual trips (route from OpenStreetMap / OSRM).
- * 4. Optional "I'm driving now": while the page is open it sends the real
- *    position and reads every update aloud.
+ *    service) and the LifeRoute server stores the subscription. Alerts then
+ *    arrive even when Chrome is closed (ring + vibrate + message).
+ * 2. Voice alerts: while driving, the page keeps a near-silent audio loop
+ *    playing (so Android keeps it running with the screen locked or Google
+ *    Maps in front) and speaks every alert with recorded voice clips.
+ * 3. Usual trips (route from OpenStreetMap / OSRM) for when voice is off.
+ * 4. Demo: the server sends a demo ambulance along real roads to this phone.
  * The server checks every 10 s whether a live emergency vehicle will meet the
- * driver and sends the push; the service worker (sw.js) shows it.
+ * driver and sends the push; the service worker (sw.js) shows it and hands it
+ * to this page when voice alerts are on.
  */
 (() => {
   const API = 'https://ga0fb18922eafd0-spytrashdb.adb.uk-london-1.oraclecloudapps.com/ords/admin/liferoute';
@@ -34,18 +37,95 @@
   const auth = () => ({ id: me.id, secret: me.secret });
 
   // ---------------------------------------------------------------- voice
-  function speak(text) {
-    if (!('speechSynthesis' in window)) return false;
+  // Recorded clips (Hazel, en-GB, 16 kHz WAV) joined into one sentence per alert.
+  const MS = [1, 2, 3, 5, 10, 15, 20, 30];
+  const clipCache = {};
+  function pcmOf(buf) {
+    const dv = new DataView(buf);
+    for (let o = 12; o + 8 <= buf.byteLength;) {
+      const id = String.fromCharCode(dv.getUint8(o), dv.getUint8(o + 1), dv.getUint8(o + 2), dv.getUint8(o + 3));
+      const size = dv.getUint32(o + 4, true);
+      if (id === 'data') return new Uint8Array(buf, o + 8, Math.min(size, buf.byteLength - o - 8));
+      o += 8 + size + (size & 1);
+    }
+    return new Uint8Array(0);
+  }
+  const loadClip = (name) => (clipCache[name] ||= fetch(`audio/voice/${name}.wav`).then((r) => {
+    if (!r.ok) throw new Error('clip');
+    return r.arrayBuffer();
+  }).then(pcmOf).catch((e) => { delete clipCache[name]; throw e; }));
+  async function sentence(names) {
+    const parts = await Promise.all(names.map(loadClip));
+    const gap = new Uint8Array(Math.round(16000 * 0.15) * 2);
+    const chunks = [];
+    parts.forEach((p, i) => { if (i) chunks.push(gap); chunks.push(p); });
+    const len = chunks.reduce((n, c) => n + c.length, 0);
+    const out = new Uint8Array(44 + len);
+    const dv = new DataView(out.buffer);
+    const str = (o, t) => [...t].forEach((c, i) => dv.setUint8(o + i, c.charCodeAt(0)));
+    str(0, 'RIFF'); dv.setUint32(4, 36 + len, true); str(8, 'WAVE'); str(12, 'fmt ');
+    dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+    dv.setUint32(24, 16000, true); dv.setUint32(28, 32000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+    str(36, 'data'); dv.setUint32(40, len, true);
+    let o = 44;
+    chunks.forEach((c) => { out.set(c, o); o += c.length; });
+    return { url: URL.createObjectURL(new Blob([out], { type: 'audio/wav' })), secs: len / 32000 };
+  }
+  /** The clips that say this alert. */
+  function clipsFor(n) {
+    if (n.kind === 'test') return ['test'];
+    const kind = /^fire/i.test(n.title) ? 'k-fire' : 'k-ambulance';
+    if (n.kind === 'passed') return [kind, 'passed'];
+    if (/very close/i.test(n.title) || (n.eta ?? 99) < 45) return ['attention', kind, 'in-0'];
+    const ms = MS.find((m) => (n.eta ?? 1800) <= m * 60) || 30;
+    return ['attention', kind, `in-${ms}`, /heavy/i.test(n.body) ? 'adv-heavy' : 'adv'];
+  }
+  const textFor = (n) => `${n.title.replace(' · in ', ' in ').replace(' · ', '. ')}. ${n.body}`;
+  function speakTts(text) {   // fallback: the phone's own text-to-speech
+    if (!('speechSynthesis' in window)) return;
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'en-GB'; u.rate = 1;
-    const v = speechSynthesis.getVoices().find((x) => /en-GB/i.test(x.lang));
-    if (v) u.voice = v;
+    u.lang = 'en-GB';
     speechSynthesis.speak(u);
-    return true;
   }
-  const clip = new Audio('audio/liferoute-alert.wav');
-  $('play-voice').onclick = () => { clip.currentTime = 0; clip.play().catch(() => {}); };
+
+  // One audio element: in voice mode it loops a near-silent sound, which keeps
+  // the page running in the background; alerts are played through it.
+  let player = null, voiceOn = false, queue = Promise.resolve();
+  function keepAlive() {
+    if (!player || !voiceOn) return;
+    player.loop = true; player.src = 'audio/voice/keepalive.wav';
+    player.play().catch(() => {});
+  }
+  function say(names, fallbackText) {
+    queue = queue.then(async () => {
+      let s;
+      try { s = await sentence(names); } catch { if (fallbackText) speakTts(fallbackText); return; }
+      const el = voiceOn && player ? player : new Audio();
+      await new Promise((resolve) => {
+        const t = setTimeout(resolve, (s.secs + 4) * 1000);
+        const done = () => { clearTimeout(t); resolve(); };
+        el.loop = false; el.src = s.url;
+        el.onended = done; el.onerror = done;
+        el.play().catch(() => { if (fallbackText) speakTts(fallbackText); done(); });
+      });
+      el.onended = null; el.onerror = null;
+      URL.revokeObjectURL(s.url);
+      if (el === player) keepAlive();
+    });
+    return queue;
+  }
+  let lastSaid = '';
+  /** Says an alert once (it can arrive from the service worker and from polling). */
+  function announce(n) {
+    if (!n || !n.title) return;
+    const key = n.at || `${n.title}|${n.body}`;
+    if (key === lastSaid) return;
+    lastSaid = key;
+    $('drive-msg').textContent = `${n.title}. ${n.body}`;
+    say(clipsFor(n), textFor(n));
+  }
+  $('play-voice').onclick = () => say(['attention', 'k-ambulance', 'in-3', 'adv']);
 
   // ---------------------------------------------------------------- step 1: alerts on/off
   const pushOk = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
@@ -107,7 +187,7 @@
     $('test-msg').textContent = 'Sending…';
     try {
       await api('phone/test', auth());
-      $('test-msg').textContent = 'Sent. It arrives in a few seconds. Lock your phone to hear it as a real alert would sound.';
+      $('test-msg').textContent = voiceOn ? 'Sent. You will hear it in a few seconds, also with the screen locked.' : 'Sent. It arrives in a few seconds. Start voice alerts to hear it spoken.';
     } catch (e) { $('test-msg').textContent = e.message; if (e.status === 401) turnOff(); }
   };
 
@@ -223,40 +303,151 @@
     $('t-save').disabled = false;
   };
 
-  // ---------------------------------------------------------------- step 4: driving now
-  let watch = null, posTimer = null, inboxTimer = null, wake = null, lastFix = null, lastSaid = '';
-  async function startDriving() {
-    if (!navigator.geolocation) { toast('Location is not available'); return; }
-    speak('LifeRoute is on. I will tell you when an emergency vehicle is coming your way.');   // also unlocks speech
-    watch = navigator.geolocation.watchPosition((p) => { lastFix = [p.coords.latitude, p.coords.longitude]; },
-      () => { $('drive-msg').textContent = 'Location was not allowed. Alerts use your saved trips instead.'; }, { enableHighAccuracy: true, maximumAge: 3000 });
+  // ---------------------------------------------------------------- step 2: voice alerts (driving)
+  let watch = null, posTimer = null, inboxTimer = null, lastFix = null;
+  function mediaSession(on) {
+    if (!('mediaSession' in navigator)) return;
+    navigator.mediaSession.metadata = on ? new MediaMetadata({
+      title: 'LifeRoute voice alerts are on',
+      artist: 'Listening for emergency vehicles',
+      artwork: [{ src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png' }, { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }],
+    }) : null;
+    for (const a of ['pause', 'stop']) {
+      try { navigator.mediaSession.setActionHandler(a, on ? () => stopDriving() : null); } catch { /* not supported */ }
+    }
+  }
+  function startDriving() {
+    // everything that plays sound starts here, inside the tap (Chrome allows it then)
+    voiceOn = true;
+    player = player || new Audio();
+    keepAlive();
+    mediaSession(true);
+    ['attention', 'k-ambulance', 'k-fire', 'in-0', 'adv', 'passed', 'test'].forEach((c) => loadClip(c).catch(() => {}));
+    say(['on']);
+    if (navigator.geolocation) {
+      watch = navigator.geolocation.watchPosition((p) => { lastFix = [p.coords.latitude, p.coords.longitude]; },
+        () => { $('drive-msg').textContent = 'Location was not allowed. Alerts use your saved trips instead.'; }, { enableHighAccuracy: true, maximumAge: 3000 });
+    }
     const sendPos = async () => { if (lastFix) { try { await api('phone/pos', { ...auth(), p: lastFix }); } catch { /* retry next time */ } } };
     posTimer = setInterval(sendPos, 10000); setTimeout(sendPos, 3000);
     inboxTimer = setInterval(checkInbox, 4000);
-    try { wake = await navigator.wakeLock?.request('screen'); } catch { /* screen may turn off */ }
-    $('drive-btn').innerHTML = '<i data-lucide="square"></i>Stop'; paint();
-    $('drive-msg').textContent = 'Live: keep this page open. Your screen stays on.';
+    $('drive-btn').innerHTML = '<i data-lucide="square"></i>Stop voice alerts'; paint();
+    $('drive-msg').innerHTML = '<span class="ph__live">Voice alerts are on</span>You can lock the screen or open Google Maps. Keep the volume up.';
   }
   function stopDriving() {
+    voiceOn = false;
     if (watch !== null) navigator.geolocation.clearWatch(watch);
     clearInterval(posTimer); clearInterval(inboxTimer); watch = null;
-    try { wake?.release(); } catch { /* ignore */ }
-    wake = null;
-    $('drive-btn').innerHTML = '<i data-lucide="navigation"></i>I\'m driving now'; paint();
+    if (player) { player.pause(); player.removeAttribute('src'); }
+    mediaSession(false);
+    $('drive-btn').innerHTML = '<i data-lucide="volume-2"></i>Start voice alerts'; paint();
     $('drive-msg').textContent = '';
   }
-  $('drive-btn').onclick = () => (watch !== null ? stopDriving() : startDriving());
+  $('drive-btn').onclick = () => (voiceOn ? stopDriving() : startDriving());
   async function checkInbox() {
     try {
       const n = await api('phone/inbox', auth());
-      const key = n.title ? `${n.title}|${n.body}` : '';
-      if (key && key !== lastSaid && (n.age ?? 999) < 60) {
-        lastSaid = key;
-        $('drive-msg').textContent = `${n.title}. ${n.body}`;
-        speak(`${n.title.replace(' · in ', ' in ')}. ${n.body}`);
-      }
+      if (n.title && (n.age ?? 999) < 90) announce(n);
     } catch { /* keep trying */ }
   }
+  // a push arrived: the service worker hands the alert to this page
+  if (pushOk) {
+    navigator.serviceWorker.addEventListener('message', (e) => {
+      if (!e.data || e.data.type !== 'lr-alert') return;
+      if (e.ports && e.ports[0]) e.ports[0].postMessage({ voice: voiceOn });
+      if (voiceOn) announce(e.data.note);
+    });
+  }
+
+  // ---------------------------------------------------------------- demo: send an ambulance to me
+  let demoSecs = 180, demoTimer = null, demoEnd = 0, demo = null;
+  const metres = (a, b) => Math.hypot((b[0] - a[0]) * 111320, (b[1] - a[1]) * 111320 * Math.cos(a[0] * Math.PI / 180));
+  function offset(p, m, deg) {
+    const br = deg * Math.PI / 180;
+    return [p[0] + (m * Math.cos(br)) / 111320, p[1] + (m * Math.sin(br)) / (111320 * Math.cos(p[0] * Math.PI / 180))];
+  }
+  $('demo-mins').querySelectorAll('[data-s]').forEach((b) => b.onclick = () => {
+    demoSecs = Number(b.dataset.s);
+    $('demo-mins').querySelectorAll('[data-s]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  });
+  const whereAmI = () => new Promise((resolve, reject) => {
+    if (!navigator.geolocation) { reject(new Error('Location is not available on this phone.')); return; }
+    navigator.geolocation.getCurrentPosition((p) => resolve([p.coords.latitude, p.coords.longitude]),
+      () => reject(new Error('Allow location so the ambulance knows where you are.')), { enableHighAccuracy: true, timeout: 15000, maximumAge: 20000 });
+  });
+  /** A road route from a few km away, through the phone's position, and a little beyond. */
+  async function demoRoute(P, secs) {
+    const want = Math.max(900, (secs * 13) / 1.35);      // straight-line distance for ~47 km/h on real roads
+    const b0 = Math.floor(Math.random() * 8) * 45;
+    for (let k = 0; k < 8; k++) {
+      const b = (b0 + k * 45) % 360;
+      const S = offset(P, want, b), E = offset(P, 1500, b + 180);
+      let d;
+      try {
+        d = await (await fetch(`https://router.project-osrm.org/route/v1/driving/${S[1]},${S[0]};${P[1]},${P[0]};${E[1]},${E[0]}?overview=full&geometries=geojson&continue_straight=true`)).json();
+      } catch { continue; }
+      if (d.code !== 'Ok') continue;
+      const toMe = d.routes[0].legs[0].distance;
+      if (toMe < want * 0.7 || toMe > want * 2.6) continue;      // started across the sea or far round
+      const here = [d.waypoints[1].location[1], d.waypoints[1].location[0]];
+      const full = d.routes[0].geometry.coordinates.map(([x, y]) => [y, x]);
+      let hi = 0;
+      full.forEach((q, i) => { if (metres(q, here) < metres(full[hi], here)) hi = i; });
+      // after passing the phone: drive on ~1.2 km, but stop before the road comes back towards the phone
+      let cut = full.length, run = 0, away = false;
+      for (let i = hi + 1; i < full.length; i++) {
+        run += metres(full[i - 1], full[i]);
+        const dd = metres(full[i], here);
+        if (dd > 250) away = true;
+        if ((away && dd < 200) || run > 1200) { cut = i; break; }
+      }
+      const line = full.slice(0, cut);
+      const step = Math.max(1, Math.ceil(line.length / 900));
+      const thin = line.filter((_, i) => i % step === 0 || i === line.length - 1);
+      return { line: thin, here };
+    }
+    throw new Error('No road route found around you. Try again, or stand nearer a road.');
+  }
+  function tickDemo() {
+    const left = Math.round((demoEnd - Date.now()) / 1000);
+    if (left > 0) {
+      $('demo-msg').innerHTML = `<span class="ph__live">Demo ambulance on its way</span>Reaches you in about <span class="num">${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}</span>`;
+    } else if (left > -100) {
+      $('demo-msg').innerHTML = '<span class="ph__live">Demo ambulance passing you</span>';
+    } else {
+      endDemo('Demo finished. You can send another one.');
+    }
+  }
+  function endDemo(text) {
+    clearInterval(demoTimer); demoTimer = null; demo = null;
+    $('demo-run').hidden = true;
+    $('demo-msg').textContent = text || '';
+  }
+  $('demo-btn').onclick = async () => {
+    if (!voiceOn) startDriving();     // inside the tap, so the voice is allowed to play
+    $('demo-btn').disabled = true;
+    $('demo-msg').textContent = 'Finding where you are…';
+    try {
+      const P = lastFix || await whereAmI();
+      $('demo-msg').textContent = 'Finding a road route for the ambulance…';
+      const r = await demoRoute(P, demoSecs);
+      const out = await api('phone/demo', { ...auth(), line: r.line, here: r.here, seconds: demoSecs });
+      demo = r; lastSaid = '';
+      demoEnd = Date.now() + out.eta * 1000;
+      $('demo-run').hidden = false;
+      clearInterval(demoTimer); tickDemo(); demoTimer = setInterval(tickDemo, 1000);
+      toast('The demo ambulance has set off');
+    } catch (e) {
+      $('demo-msg').textContent = e.message || 'Could not start the demo.';
+      if (e.status === 401) turnOff();
+    }
+    $('demo-btn').disabled = !me;
+  };
+  $('demo-stop').onclick = async () => {
+    try { await api('phone/undemo', auth()); } catch { /* it ends by itself */ }
+    endDemo('Demo stopped.');
+  };
+  $('demo-map').onclick = () => { location.hash = '#alert'; };
 
   // ---------------------------------------------------------------- live alert view (opened from a notification)
   let amap = null, evLayer = null, mineLayer = null, alertTimer = null, note = null;
@@ -292,34 +483,32 @@
     try {
       const live = await (await fetch(`${API}/live`, { cache: 'no-store' })).json();
       evLayer.clearLayers();
+      if (demo) L.polyline(demo.line, { color: '#94A3B8', weight: 3, opacity: 0.6 }).addTo(evLayer);
       const ref = note && note.lat ? [note.lat, note.lng] : null;
       const near = (live.vehicles || []).filter((v) => v.kind !== 'police' && (!ref || Math.hypot(v.p[0] - ref[0], (v.p[1] - ref[1]) * 0.94) < 0.15));
       near.forEach((v) => {
         if (v.ahead) L.polyline(v.ahead, { color: '#EF4444', weight: 4, opacity: 0.9, dashArray: '8 8' }).addTo(evLayer);
         L.marker(v.p, { icon: L.divIcon({ className: '', html: `<div class="mk-ev"><i data-lucide="${v.kind === 'fire' ? 'flame' : 'ambulance'}"></i></div>`, iconSize: [36, 36], iconAnchor: [18, 18] }) }).addTo(evLayer);
       });
-      if (lastFix) L.marker(lastFix, { icon: L.divIcon({ className: '', html: '<div class="mk-me"></div>', iconSize: [22, 22], iconAnchor: [11, 11] }) }).addTo(evLayer);
+      const mePos = demo ? demo.here : lastFix;
+      if (mePos) L.marker(mePos, { icon: L.divIcon({ className: '', html: '<div class="mk-me"></div>', iconSize: [22, 22], iconAnchor: [11, 11] }) }).addTo(evLayer);
       paint();
       if (first) {
-        const pts = [...near.map((v) => v.p), ...(lastFix ? [lastFix] : []), ...trips.flatMap((t) => t.line)];
+        const pts = demo ? [...demo.line, ...near.map((v) => v.p)] : [...near.map((v) => v.p), ...(lastFix ? [lastFix] : []), ...trips.flatMap((t) => t.line)];
         amap.invalidateSize();
         if (pts.length) amap.fitBounds(L.latLngBounds(pts).pad(0.15), { paddingTopLeft: [0, 110], paddingBottomRight: [0, 150], maxZoom: 15 });
       }
     } catch { /* offline */ }
-    if (first && note) {
-      // opened by tapping the notification: read it aloud (if the browser allows it without a tap)
-      const said = speak(`${note.title.replace(' · in ', ' in ')}. ${note.body}`);
-      if (!said) toast('Tap "Read it aloud" to hear the alert');
-    }
+    if (voiceOn && note && (note.age ?? 999) < 90) announce(note);     // voice mode: new alerts are spoken as they come
   }
-  $('a-speak').onclick = () => { if (note) speak(`${note.title.replace(' · in ', ' in ')}. ${note.body}`); };
+  $('a-speak').onclick = () => { if (note) say(clipsFor(note), textFor(note)); };
   $('a-back').onclick = () => { clearInterval(alertTimer); history.replaceState(null, '', 'phone.html'); $('v-alert').hidden = true; $('v-setup').hidden = false; };
 
   // ---------------------------------------------------------------- start
   function render() {
     renderStep1();
     const on = !!me;
-    ['test-btn', 'add-trip', 'drive-btn'].forEach((id) => { $(id).disabled = !on; });
+    ['test-btn', 'add-trip', 'drive-btn', 'demo-btn'].forEach((id) => { $(id).disabled = !on; });
     loadTrips();
   }
   render();
