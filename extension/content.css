@@ -44,3 +44,14 @@
 #liferoute-layer .lr-ev-label { margin-top: 30px; position: absolute; top: 50%; white-space: nowrap; padding: 2px 8px; border-radius: 9999px; background: #fff; color: #B91A24; font: 700 12px/16px Inter, Roboto, Arial, sans-serif; box-shadow: 0 1px 4px rgba(15, 23, 42, 0.25); }
 @keyframes lr-pulse { 0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.6), 0 2px 8px rgba(15, 23, 42, 0.35); } 100% { box-shadow: 0 0 0 18px rgba(239, 68, 68, 0), 0 2px 8px rgba(15, 23, 42, 0.35); } }
 @media (prefers-reduced-motion: reduce) { #liferoute-layer .lr-ev-dot { animation: none; } #liferoute-layer .lr-ev { transition: none; } }
+
+/* minutes on the label; vehicles off-screen are pinned to the map edge with an arrow */
+#liferoute-layer .lr-ev-arrow { display: none; position: absolute; left: 50%; top: 50%; width: 0; height: 0; transform-origin: 0 0; }
+#liferoute-layer .lr-edge .lr-ev-arrow { display: block; }
+#liferoute-layer .lr-edge .lr-ev-arrow::after { content: ''; position: absolute; left: 22px; top: -8px; border-left: 14px solid #EF4444; border-top: 8px solid transparent; border-bottom: 8px solid transparent; }
+#liferoute-layer .lr-edge { transition: none; }
+#liferoute-layer .lr-concern .lr-ev-label { background: #EF4444; color: #fff; }
+
+#liferoute-banner.lr-passed { border-color: #22C55E; }
+#liferoute-banner.lr-passed .lr-icon { background: #22C55E; color: #0F172A; }
+#liferoute-banner.lr-passed .lr-radar { display: none; }

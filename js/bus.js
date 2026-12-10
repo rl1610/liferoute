@@ -38,7 +38,8 @@ LR.bus = (() => {
     const t = token();
     if (!t || Date.now() - lastSent < 1500) return;
     lastSent = Date.now();
-    const body = { token: t, p: v.p.map((x) => Math.round(x * 1e6) / 1e6), heading: Math.round(v.heading || 0), ahead: routeAhead(v, 6000), dest: v.dest, eta: Math.round(v.eta || 0) };
+    const { ahead, pace } = aheadForDrivers(v);
+    const body = { token: t, p: v.p.map((x) => Math.round(x * 1e6) / 1e6), heading: Math.round(v.heading || 0), ahead, pace, dest: v.dest, eta: Math.round(v.eta || 0) };
     const key = v.line ? `${v.line.length}:${v.line[0]}:${v.line[v.line.length - 1]}` : '';
     if (v.line && (key !== lastLineKey || Math.random() < 0.05)) body.line = simplify(v.line);
     try {
@@ -86,7 +87,8 @@ LR.bus = (() => {
       const res = await fetch(`${API}/live${t ? `?token=${encodeURIComponent(t)}` : ''}`, { cache: 'no-store' });
       if (!res.ok) throw new Error(String(res.status));
       const data = await res.json();
-      const me = LR.auth.session()?.id;
+      const ses = LR.auth.session();
+      const me = ses?.token ? `${ses.id}#${ses.token.slice(0, 8)}` : null;   // my own live entry (one per session)
       const seen = new Set();
       (data.vehicles || []).forEach((r) => {
         if (r.id === me) return;
@@ -96,7 +98,7 @@ LR.bus = (() => {
         const id = `live:${r.id}`;
         seen.add(id);
         vehicles.set(id, {
-          id, label: r.id, kind: r.kind, service: r.service || '', p: r.p, heading: r.heading,
+          id, label: r.unit || r.id, kind: r.kind, service: r.service || '', p: r.p, heading: r.heading,
           line: r.line || r.ahead, ahead: r.ahead, dest: r.dest, eta: r.eta, ts: Date.now(), remote: true,
         });
       });
@@ -176,6 +178,28 @@ LR.bus = (() => {
   }, 500);
 
   function setSpeed(x) { speedScale = x; }
+
+  /**
+   * What drivers get: the vehicle's route for about the next 30 minutes (never
+   * the last 300 m before its destination), at most ~400 points, and its
+   * average speed, so each driver's browser can tell how many minutes away it is.
+   */
+  function aheadForDrivers(v) {
+    const full = routeAhead(v, 80000);
+    const rem = LR.geo.length(full);
+    const pace = v.eta > 30 ? Math.min(40, Math.max(5, rem / v.eta)) : 15;
+    const keep = Math.max(50, Math.min(rem - 300, pace * 1800 + 2000));
+    const out = [full[0]];
+    for (let k = 1, acc = 0; k < full.length; k++) {
+      const d = LR.geo.dist(full[k - 1], full[k]);
+      if (acc + d > keep) break;
+      acc += d; out.push(full[k]);
+    }
+    const step = Math.max(1, Math.ceil(out.length / 390));
+    const thin = out.filter((_, i) => i % step === 0);
+    if (thin[thin.length - 1] !== out[out.length - 1]) thin.push(out[out.length - 1]);
+    return { ahead: thin, pace: Math.round(pace * 10) / 10 };
+  }
 
   /** The next `max` metres of a vehicle's route, starting at the vehicle. */
   function routeAhead(v, max = 3000) {

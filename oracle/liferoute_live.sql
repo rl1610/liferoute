@@ -7,7 +7,7 @@
 -- route every 2 seconds. Drivers' phones poll the live list.
 --
 --   POST /ords/admin/liferoute/signin       {"id","pin"}            -> {"token","id","kind","service","expires"}
---   POST /ords/admin/liferoute/position     {"token","p":[lat,lng],"heading","ahead":[[lat,lng]..],
+--   POST /ords/admin/liferoute/position     {"token","p":[lat,lng],"heading","pace","ahead":[[lat,lng]..],
 --                                             "line":[[lat,lng]..] (optional), "dest","eta"}
 --   POST /ords/admin/liferoute/stop         {"token"}
 --   POST /ords/admin/liferoute/obstruction  {"token","type","label","lat","lng","source"}
@@ -50,6 +50,15 @@ CREATE TABLE IF NOT EXISTS lr_live (
   eta      NUMBER,
   updated  TIMESTAMP DEFAULT SYSTIMESTAMP
 )
+/
+
+-- average speed of the vehicle over its remaining route (m/s), so drivers can be told how many minutes away it is
+DECLARE n PLS_INTEGER;
+BEGIN
+  SELECT COUNT(*) INTO n FROM user_tab_columns WHERE table_name = 'LR_LIVE' AND column_name = 'PACE';
+  IF n = 0 THEN EXECUTE IMMEDIATE 'ALTER TABLE lr_live ADD (pace NUMBER(6,2))'; END IF;
+  EXECUTE IMMEDIATE 'ALTER TABLE lr_live MODIFY (unit_id VARCHAR2(30))';   -- unit + session
+END;
 /
 
 CREATE TABLE IF NOT EXISTS lr_obs (
@@ -204,9 +213,15 @@ CREATE OR REPLACE PACKAGE BODY liferoute_live AS
   EXCEPTION WHEN OTHERS THEN ROLLBACK; send_error;
   END signin;
 
+  /** Each signed-in session is its own live vehicle (several crews may demo the same unit). */
+  FUNCTION live_key(p_token VARCHAR2) RETURN VARCHAR2 IS
+  BEGIN
+    RETURN unit_for(p_token) || '#' || SUBSTR(p_token, 1, 8);
+  END live_key;
+
   PROCEDURE position(p_body BLOB) IS
     l_in    JSON_OBJECT_T;
-    l_id    VARCHAR2(20);
+    l_id    VARCHAR2(30);
     l_p     JSON_ARRAY_T;
     l_lat   NUMBER;
     l_lng   NUMBER;
@@ -215,9 +230,10 @@ CREATE OR REPLACE PACKAGE BODY liferoute_live AS
     l_head  NUMBER;
     l_dest  VARCHAR2(100);
     l_eta   NUMBER;
+    l_pace  NUMBER;
   BEGIN
     l_in := body_json(p_body);
-    l_id := unit_for(l_in.get_string('token'));
+    l_id := live_key(l_in.get_string('token'));
     l_p := l_in.get_array('p');
     IF l_p IS NULL THEN fail(400, 'Position missing.'); END IF;
     l_lat := l_p.get_number(0);
@@ -228,12 +244,13 @@ CREATE OR REPLACE PACKAGE BODY liferoute_live AS
     l_head := l_in.get_number('heading');
     l_dest := SUBSTR(l_in.get_string('dest'), 1, 100);
     l_eta := l_in.get_number('eta');
+    l_pace := LEAST(60, GREATEST(0, NVL(l_in.get_number('pace'), 0)));
     UPDATE lr_live SET lat = l_lat, lng = l_lng, heading = l_head, ahead = l_ahead,
-           dest = l_dest, eta = l_eta, updated = SYSTIMESTAMP
+           dest = l_dest, eta = l_eta, pace = l_pace, updated = SYSTIMESTAMP
      WHERE unit_id = l_id;
     IF SQL%ROWCOUNT = 0 THEN
-      INSERT INTO lr_live (unit_id, lat, lng, heading, ahead, line, dest, eta)
-      VALUES (l_id, l_lat, l_lng, l_head, l_ahead, l_line, l_dest, l_eta);
+      INSERT INTO lr_live (unit_id, lat, lng, heading, ahead, line, dest, eta, pace)
+      VALUES (l_id, l_lat, l_lng, l_head, l_ahead, l_line, l_dest, l_eta, l_pace);
     ELSIF l_line IS NOT NULL THEN
       UPDATE lr_live SET line = l_line WHERE unit_id = l_id;
     END IF;
@@ -243,9 +260,9 @@ CREATE OR REPLACE PACKAGE BODY liferoute_live AS
   END position;
 
   PROCEDURE stop(p_body BLOB) IS
-    l_id VARCHAR2(20);
+    l_id VARCHAR2(30);
   BEGIN
-    l_id := unit_for(body_json(p_body).get_string('token'));
+    l_id := live_key(body_json(p_body).get_string('token'));
     DELETE FROM lr_live WHERE unit_id = l_id;
     COMMIT;
     send(200, '{"ok":true}');
@@ -298,7 +315,7 @@ CREATE OR REPLACE PACKAGE BODY liferoute_live AS
     END IF;
     FOR r IN (SELECT v.*, u.kind, u.service,
                      ROUND((CAST(SYSTIMESTAMP AS DATE) - CAST(v.updated AS DATE)) * 86400) age
-                FROM lr_live v JOIN lr_units u ON u.id = v.unit_id
+                FROM lr_live v JOIN lr_units u ON u.id = REGEXP_SUBSTR(v.unit_id, '^[^#]+')
                WHERE v.updated > SYSTIMESTAMP - INTERVAL '20' SECOND) LOOP
       CONTINUE WHEN NOT l_crew AND r.kind = 'police';
       l_v := JSON_OBJECT_T();
@@ -307,10 +324,12 @@ CREATE OR REPLACE PACKAGE BODY liferoute_live AS
       l_v.put('kind', r.kind);
       l_v.put('p', l_p);
       l_v.put('heading', r.heading);
+      l_v.put('pace', r.pace);
       l_v.put('age', r.age);
       IF r.ahead IS NOT NULL THEN l_v.put('ahead', JSON_ARRAY_T.parse(r.ahead)); END IF;
       IF l_crew THEN
         l_v.put('id', r.unit_id);
+        l_v.put('unit', REGEXP_SUBSTR(r.unit_id, '^[^#]+'));
         l_v.put('service', r.service);
         l_v.put('dest', r.dest);
         l_v.put('eta', r.eta);
