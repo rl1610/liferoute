@@ -7,7 +7,6 @@
  * 2. Voice alerts: while driving, the page keeps a near-silent audio loop
  *    playing (so Android keeps it running with the screen locked or Google
  *    Maps in front) and speaks every alert with recorded voice clips.
- * 3. Usual trips (route from OpenStreetMap / OSRM) for when voice is off.
  * 4. Demo: the server sends a demo ambulance along real roads to this phone.
  * The server checks every 10 s whether a live emergency vehicle will meet the
  * driver and sends the push; the service worker (sw.js) shows it and hands it
@@ -176,17 +175,28 @@
       box.innerHTML = '<p class="body-md ph__warn">This browser cannot receive alerts. On Android, open this page in Google Chrome.</p>';
       return;
     }
+    const offBox = $('s1-off-box');
     if (me && !problem) {
-      box.innerHTML = `<div class="ph__ok"><i data-lucide="circle-check"></i>Alerts are on for this phone</div>
-        <button class="button-secondary" id="s1-off">Turn alerts off</button>`;
+      box.innerHTML = '<div class="ph__ok"><i data-lucide="circle-check"></i>Alerts are on for this phone</div>';
+      offBox.innerHTML = '<button class="ph__chipbtn" id="s1-off"><i data-lucide="bell-off"></i>Turn alerts off</button>';
       paint();
       $('s1-off').onclick = turnOff;
+      status();
       return;
     }
-    box.innerHTML = `${problem ? `<p class="body-md ph__warn">${esc(problem)}</p>` : '<p class="body-md">Allow notifications from LifeRoute. You can turn them off at any time.</p>'}
-      <button class="button-primary button-with-icon" id="s1-on"><i data-lucide="bell"></i>Turn on emergency alerts</button>`;
+    offBox.innerHTML = '';
+    box.innerHTML = `${problem ? `<p class="body-md ph__warn">${esc(problem)}</p>` : ''}
+      <button class="ph__big" id="s1-on"><i data-lucide="bell-ring"></i>Turn on alerts</button>`;
     paint();
     $('s1-on').onclick = turnOn;
+    status();
+  }
+
+  /** The two status pills at the top: alerts on/off, voice on/off. */
+  function status() {
+    const set = (id, on, text) => { const el = $(id); el.classList.toggle('is-on', on); el.lastChild.textContent = text; };
+    set('st-alerts', !!me && !$('s1-on'), me && !$('s1-on') ? 'Alerts on' : 'Alerts off');
+    set('st-voice', voiceOn, voiceOn ? 'Voice on' : 'Voice off');
   }
 
   // ---------------------------------------------------------------- step 2: test alert
@@ -198,125 +208,18 @@
     } catch (e) { $('test-msg').textContent = e.message; if (e.status === 401) turnOff(); }
   };
 
-  // ---------------------------------------------------------------- step 3: trips
-  let trips = [];
-  async function loadTrips() {
-    if (!me) { trips = []; renderTrips(); return; }
-    try { trips = (await api('phone/trips', auth())).trips || []; } catch (e) { if (e.status === 401) { turnOff(); return; } }
-    renderTrips();
-  }
-  function daysText(d) {
-    if (d === '1111100') return 'Weekdays';
-    if (d === '1111111') return 'Every day';
-    if (d === '0000011') return 'Weekends';
-    return DAYS.filter((_, i) => d[i] === '1').join(', ');
-  }
-  function renderTrips() {
-    const box = $('trips');
-    if (!me) { box.innerHTML = '<p class="body-md muted">Turn alerts on first.</p>'; return; }
-    if (!trips.length) { box.innerHTML = '<p class="body-md muted">No trips yet. Add the trips you usually drive.</p>'; return; }
-    box.innerHTML = trips.map((t) => `
-      <div class="trip">
-        <div class="label-lg">${esc(t.name)}</div>
-        <button class="button-icon" data-del="${esc(t.id)}" aria-label="Delete trip ${esc(t.name)}"><i data-lucide="trash-2"></i></button>
-        <div class="trip__meta body-md muted"><span class="num">${esc(t.depart)}</span> · ${esc(daysText(t.days))} · <span class="num">${Math.round(t.duration / 60)} min, ${(t.length / 1000).toFixed(1)} km</span></div>
-      </div>`).join('');
-    paint();
-    box.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {
-      try { await api('phone/untrip', { ...auth(), trip: b.dataset.del }); toast('Trip deleted'); loadTrips(); } catch (e) { toast(e.message); }
-    });
-  }
-
-  // place search (OpenStreetMap Nominatim, Mauritius only)
-  const picked = { from: null, to: null };
-  function search(input, out, key) {
-    let t = null;
-    input.addEventListener('input', () => {
-      picked[key] = null; updateRoute();
-      clearTimeout(t);
-      const q = input.value.trim();
-      if (q.length < 3) { out.innerHTML = ''; return; }
-      t = setTimeout(async () => {
-        try {
-          const list = await (await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=mu&limit=5&q=${encodeURIComponent(q)}`, { headers: { 'Accept-Language': 'en' } })).json();
-          out.innerHTML = list.map((r, i) => `<button type="button" class="result" data-i="${i}"><i data-lucide="map-pin"></i><span class="body-md">${esc(r.display_name.split(',').slice(0, 3).join(','))}</span></button>`).join('') || '<p class="body-md muted">No places found</p>';
-          paint();
-          out.querySelectorAll('[data-i]').forEach((b) => b.onclick = () => {
-            const r = list[Number(b.dataset.i)];
-            picked[key] = { name: r.display_name.split(',')[0], p: [Number(r.lat), Number(r.lon)] };
-            input.value = picked[key].name; out.innerHTML = '';
-            updateRoute();
-          });
-        } catch { out.innerHTML = '<p class="body-md muted">Search is unavailable right now.</p>'; }
-      }, 450);
-    });
-  }
-  search($('t-from'), $('r-from'), 'from');
-  search($('t-to'), $('r-to'), 'to');
-  $('t-here').onclick = () => {
-    if (!navigator.geolocation) { toast('Location is not available'); return; }
-    navigator.geolocation.getCurrentPosition((pos) => {
-      picked.from = { name: 'My location', p: [pos.coords.latitude, pos.coords.longitude] };
-      $('t-from').value = 'My location'; $('r-from').innerHTML = '';
-      updateRoute();
-    }, () => toast('Location was not allowed. Search for the place instead.'), { enableHighAccuracy: true, timeout: 10000 });
-  };
-  // days chips
-  let days = '1111100';
-  function renderDays() {
-    $('t-days').innerHTML = DAYS.map((d, i) => `<button type="button" class="chip" data-d="${i}" aria-pressed="${days[i] === '1'}">${d}</button>`).join('');
-    $('t-days').querySelectorAll('[data-d]').forEach((b) => b.onclick = () => {
-      const i = Number(b.dataset.d);
-      days = days.slice(0, i) + (days[i] === '1' ? '0' : '1') + days.slice(i + 1);
-      renderDays();
-    });
-  }
-  renderDays();
-
-  let route = null;
-  async function updateRoute() {
-    route = null;
-    $('t-route').textContent = '';
-    if (!picked.from || !picked.to) return;
-    $('t-route').textContent = 'Finding the route…';
-    try {
-      const [a, b] = [picked.from.p, picked.to.p];
-      const d = await (await fetch(`https://router.project-osrm.org/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson`)).json();
-      if (d.code !== 'Ok') throw new Error('no route');
-      const full = d.routes[0].geometry.coordinates.map(([x, y]) => [y, x]);
-      const step = Math.max(1, Math.ceil(full.length / 300));
-      const line = full.filter((_, i) => i % step === 0);
-      if (line[line.length - 1] !== full[full.length - 1]) line.push(full[full.length - 1]);
-      // typical traffic: free-flow time + 25 %
-      route = { line, duration: Math.round(d.routes[0].duration * 1.25), distance: d.routes[0].distance };
-      $('t-route').textContent = `${(route.distance / 1000).toFixed(1)} km, about ${Math.round(route.duration / 60)} min in usual traffic.`;
-    } catch { $('t-route').textContent = 'Could not find a route between these places.'; }
-  }
-
-  $('add-trip').onclick = () => { $('trip-form').hidden = false; $('add-trip').hidden = true; $('t-from').focus(); };
-  $('t-cancel').onclick = () => { $('trip-form').hidden = true; $('add-trip').hidden = false; };
-  $('trip-form').onsubmit = async (e) => {
-    e.preventDefault();
-    if (!route) { toast('Choose where you start and where you go'); return; }
-    if (days === '0000000') { toast('Choose at least one day'); return; }
-    $('t-save').disabled = true;
-    try {
-      await api('phone/trip', { ...auth(), name: `${picked.from.name} → ${picked.to.name}`, days, depart: $('t-time').value, duration: route.duration, line: route.line });
-      toast('Trip saved');
-      $('trip-form').reset(); $('t-time').value = '07:30'; picked.from = picked.to = null; route = null; $('t-route').textContent = '';
-      $('trip-form').hidden = true; $('add-trip').hidden = false;
-      loadTrips();
-    } catch (err) { toast(err.message); }
-    $('t-save').disabled = false;
-  };
+  const trips = [];   // usual trips were removed from the page; the alert map still accepts route lines
 
   // ---------------------------------------------------------------- step 2: voice alerts (driving)
   let watch = null, posTimer = null, inboxTimer = null, lastFix = null, lastFixAt = 0;
 
   function gotFix(p) { lastFix = [p.coords.latitude, p.coords.longitude]; lastFixAt = Date.now(); }
   function setDriveBtn() {
-    $('drive-btn').innerHTML = voiceOn ? '<i data-lucide="square"></i>Stop voice alerts' : '<i data-lucide="volume-2"></i>Start voice alerts';
+    const b = $('drive-btn');
+    b.classList.toggle('is-on', voiceOn);
+    b.innerHTML = voiceOn ? '<i data-lucide="square"></i>Stop voice alerts' : '<i data-lucide="volume-2"></i>Start voice alerts';
     paint();
+    status();
   }
   /** Opens the Google Maps app (the driver chooses their trip there) without closing this page: it must keep running to speak. */
   function openMaps() {
@@ -355,9 +258,9 @@
     } else say(['on']);
     if (navigator.geolocation) {
       // note: Chrome sends no new positions while this page is in the background;
-      // on a saved trip the server then moves the driver along it at its usual speed
+      // the server then uses the last known position
       watch = navigator.geolocation.watchPosition(gotFix,
-        () => { $('drive-msg').textContent = 'Location was not allowed. Alerts use your saved trips instead.'; }, { enableHighAccuracy: true, maximumAge: 3000 });
+        () => { $('drive-msg').textContent = 'Location is off: allow it so LifeRoute knows where you are.'; }, { enableHighAccuracy: true, maximumAge: 3000 });
     }
     const sendPos = async () => {
       if (!lastFix) return;
@@ -367,7 +270,7 @@
     inboxTimer = setInterval(checkInbox, 4000);
     setDriveBtn();
     $('go-maps').hidden = !!opts.noMaps;
-    $('drive-msg').innerHTML = '<span class="ph__live">Voice alerts are on</span>You can lock the screen or use Google Maps. Keep the volume up.';
+    $('drive-msg').innerHTML = '<span class="ph__live">Listening for emergency vehicles</span>You can lock the screen or use Google Maps. Keep the volume up.';
   }
   function stopDriving() {
     voiceOn = false;
@@ -666,8 +569,8 @@
   function render() {
     renderStep1();
     const on = !!me;
-    ['test-btn', 'add-trip', 'drive-btn', 'demo-btn'].forEach((id) => { $(id).disabled = !on; });
-    loadTrips();
+    ['test-btn', 'drive-btn', 'demo-btn'].forEach((id) => { $(id).disabled = !on; });
+    status();
   }
   render();
   // the phone may have lost its push permission or subscription (site data cleared,
@@ -681,6 +584,6 @@
     } catch { /* keep the page usable */ }
   }
   checkStillOn();
-  if (location.hash === '#alert') loadTrips().then(openAlert);
-  window.addEventListener('hashchange', () => { if (location.hash === '#alert') loadTrips().then(openAlert); });
+  if (location.hash === '#alert') openAlert();
+  window.addEventListener('hashchange', () => { if (location.hash === '#alert') openAlert(); });
 })();
