@@ -23,6 +23,15 @@ then go to http://localhost:8000. Needs an internet connection for map tiles (Op
 
 **Faster-route suggestion:** sign in, choose *Flacq Hospital*, start navigation and press *Demo: camera sees a jam ahead*. The camera's footage switches to a real jam photo, both AIs analyse it, and a faster route is suggested.
 
+## In production: nothing for drivers to install or open
+
+The prototype reaches drivers through the LifeRoute phone page (Android, Chrome: no app, but opened once) and a Google Maps extension (desktop). Only Google can show content inside the Google Maps app, and only the mobile operators can alert a phone that has nothing installed, so in service LifeRoute would use those channels:
+
+- **Cell Broadcast emergency alerts** (agreement with Mauritius Telecom, Emtel and the authorities): LifeRoute already computes where an emergency vehicle will meet traffic; it would send a geo-targeted alert ("Ambulance approaching on Royal Road: keep left and give way") to phones along that corridor. Cell Broadcast needs no app, phone number or sign-up, sounds with the screen locked and Google Maps closed, and Android can read it aloud.
+- **Waze for Cities** (Google's data-sharing programme for public agencies): LifeRoute would report the emergency route and lane closures as live incidents, so drivers see them in Waze.
+
+Neither can be demonstrated without those agreements; the phone page shows the same alerts today.
+
 ## Prototype limits
 Camera footage is a fixed set of real road photos (peak / off-peak) rather than live streams; other emergency units are simulated; signal priority is shown but not connected to real controllers; phones poll the live service every 2 s (production would push over WebSocket); the extension runs in desktop Chrome/Edge (mobile browsers and the Google Maps app do not support extensions); on a computer the driver's position is the start of their directions (or their location if Google Maps already has it); the driver's route is recomputed with OSRM from the Google Maps waypoints; QR codes use a demo signature.
 

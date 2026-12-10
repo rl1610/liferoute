@@ -42,9 +42,9 @@
       <div class="ph__num">2</div>
       <div class="ph__body">
         <h2 class="title-md">Start your trip</h2>
-        <p class="body-md">Tap the map where you are going, then <b>Start</b>. LifeRoute turns on <b>voice alerts</b> and opens <b>Google Maps navigation</b>. It keeps speaking with Google Maps in front or the screen locked. Leave Chrome running in the background (do not swipe it away).</p>
-        <div class="ph-go__map" id="go-map" role="application" aria-label="Map: tap where you are going"></div>
-        <p class="body-md ph-go__to" id="go-to"><span class="gm-dot gm-dot--to"></span><span id="go-to-t" class="muted">Tap the map where you are going (optional)</span></p>
+        <p class="body-md">Choose where you are going, as in Google Maps (search, or tap the map), then <b>Start</b>. LifeRoute turns on <b>voice alerts</b> and opens <b>Google Maps navigation</b>. It keeps speaking with Google Maps in front or the screen locked. Leave Chrome running in the background (do not swipe it away).</p>
+        <div id="go-picker"></div>
+        <p class="body-md muted" id="go-hint"></p>
         <button class="button-primary button-with-icon" id="drive-btn" disabled><i data-lucide="navigation"></i>Start voice alerts</button>
         <p class="body-md muted" id="drive-msg"></p>
         <button class="button-secondary button-with-icon" id="go-maps" hidden><i data-lucide="map"></i>Back to Google Maps</button>
@@ -107,6 +107,16 @@
       </div>
     </section>
 
+    <details class="card how prod">
+      <summary class="label-lg">In production: nothing for drivers to install or open</summary>
+      <p class="body-md">This prototype uses a LifeRoute web page on the phone. In service, drivers would need nothing at all: LifeRoute already knows each emergency vehicle's route and where it will meet traffic, and would send that through the channels every Android phone and Google Maps already have.</p>
+      <ul class="body-md">
+        <li><b>Cell Broadcast emergency alerts</b> (with Mauritius Telecom, Emtel and the authorities): phones near the vehicle's route get "Ambulance approaching on Royal Road: keep left and give way". They sound even with the screen locked and Google Maps closed, and Android can read them aloud. No app, no number, no sign-up.</li>
+        <li><b>Waze for Cities</b> (Google's data-sharing programme for public agencies): LifeRoute reports the emergency route and lane closures as live incidents, so drivers using Waze see them in the app they already use.</li>
+      </ul>
+      <p class="body-md muted">Both need an agreement with the operators or Google, so they cannot be shown in a prototype. The LifeRoute phone page demonstrates the same alerts today.</p>
+    </details>
+
     <div class="alert alert-info">
       <i data-lucide="battery-warning"></i>
       <p class="body-md">So alerts and the voice keep working in the background: <b>Settings → Apps → Chrome → Battery → Unrestricted</b> (Xiaomi: <b>No restrictions</b>, and allow <b>Autostart</b>). Keep the media volume up.</p>
@@ -131,6 +141,7 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+  <script src="js/tripmap.js"></script>
   <script src="js/phone.js"></script>
 </body>
 </html>
