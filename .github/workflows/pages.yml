@@ -1,0 +1,49 @@
+# Publishes both versions of LifeRoute on GitHub Pages:
+#   liferoute_phone (with Android phone alerts) -> https://rl1610.github.io/liferoute/
+#   main                                        -> https://rl1610.github.io/liferoute/main/
+# Runs whenever either branch is pushed.
+name: Publish LifeRoute
+
+on:
+  push:
+    branches: [main, liferoute_phone]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Get liferoute_phone (site root)
+        uses: actions/checkout@v4
+        with:
+          ref: liferoute_phone
+          path: site
+      - name: Get main (served at /main/)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: mainsrc
+      - name: Assemble the site
+        run: |
+          rm -rf site/.git site/.github mainsrc/.git mainsrc/.github
+          mkdir -p site/main
+          cp -r mainsrc/. site/main/
+          touch site/.nojekyll
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
