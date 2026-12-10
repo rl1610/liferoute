@@ -10,6 +10,9 @@
  *
  * A small radar on the alert shows the driver's car, their route and the
  * emergency vehicle coming along its route, so they can see it approaching.
+ * The emergency vehicles themselves are drawn on the Google Maps map (live
+ * position and the road they are about to take), positioned from the map
+ * centre and zoom that Google Maps keeps in the address bar.
  * Without directions it watches the place shown on the map instead.
  * Privacy: only a count, a distance band and a direction are shown — never
  * exact positions, destinations, unit IDs or police vehicles.
@@ -243,6 +246,102 @@
     }
   }
 
+  // ---------- emergency vehicles drawn on the Google Maps map ----------
+  const LAYER = 'liferoute-layer';
+  /** Map centre and zoom from the address (…/@lat,lng,15z…); null in satellite/3D views. */
+  function mapView() {
+    const m = location.href.match(/@(-?\d+\.\d+),(-?\d+\.\d+),(\d+(?:\.\d+)?)z/);
+    return m ? { c: [Number(m[1]), Number(m[2])], z: Number(m[3]) } : null;
+  }
+  /** The map canvas on the page (the largest canvas), or the window. */
+  function mapRect() {
+    let best = null, area = 0;
+    document.querySelectorAll('canvas').forEach((c) => {
+      const r = c.getBoundingClientRect();
+      if (r.width * r.height > area) { area = r.width * r.height; best = r; }
+    });
+    return best && area > 200000 ? best : { left: 0, top: 0, width: innerWidth, height: innerHeight };
+  }
+  /** Web Mercator (the projection Google Maps uses): lat/lng -> screen pixels. */
+  function toScreen(p, v, rect) {
+    const size = 256 * 2 ** v.z;
+    const wx = (lng) => ((lng + 180) / 360) * size;
+    const wy = (lat) => { const s = Math.sin(rad(lat)); return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * size; };
+    return [rect.left + rect.width / 2 + wx(p[1]) - wx(v.c[1]), rect.top + rect.height / 2 + wy(p[0]) - wy(v.c[0])];
+  }
+
+  const SIREN = '<path d="M7 18v-6a5 5 0 1 1 10 0v6"/><path d="M5 21a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2z"/><path d="M21 12h1"/><path d="M18.5 4.5 18 5"/><path d="M2 12h1"/><path d="M12 2v1"/><path d="m4.929 4.929.707.707"/><path d="M12 12v6"/>';
+  let moving = false, moveT = null;
+
+  const marks = new Map();   // vehicle id -> marker element
+  function drawVehicles() {
+    let layer = document.getElementById(LAYER);
+    if (!layer) {
+      layer = document.createElement('div');
+      layer.id = LAYER;
+      layer.innerHTML = '<svg class="lr-ev-svg" width="100%" height="100%"></svg>';
+      document.body.appendChild(layer);
+    }
+    const svg = layer.querySelector('svg');
+    // only draw on the visible map: not over Google's side panel or left rail
+    let left = 0;
+    document.querySelectorAll('[role="main"], [role="navigation"]').forEach((e) => {
+      const r = e.getBoundingClientRect();
+      if (r.width > 40 && r.height > innerHeight * 0.5 && r.left < innerWidth / 2) left = Math.max(left, r.right);
+    });
+    layer.style.clipPath = left ? `inset(0 0 0 ${Math.round(left)}px)` : '';
+    const v = mapView();
+    if (!v || moving || !live.ok) { svg.innerHTML = ''; marks.forEach((m) => m.remove()); marks.clear(); return; }
+    const rect = mapRect();
+    const inView = ([x, y]) => x > rect.left - 40 && x < rect.left + rect.width + 40 && y > rect.top - 40 && y < rect.top + rect.height + 40;
+    let paths = '';
+    const seen = new Set();
+    live.vehicles.forEach((ev) => {
+      if (ev.kind === 'police' || !ev.p) return;
+      if (ev.ahead && ev.ahead.length > 1) {
+        const pts = ev.ahead.map((p) => toScreen(p, v, rect).map((n) => n.toFixed(1)).join(',')).join(' ');
+        paths += `<polyline points="${pts}" class="lr-ev-glow"/><polyline points="${pts}" class="lr-ev-path"/>`;
+      }
+      const xy = toScreen(ev.p, v, rect);
+      if (!inView(xy)) return;
+      seen.add(ev.id);
+      let el = marks.get(ev.id);
+      if (!el) {
+        el = document.createElement('div');
+        el.className = `lr-ev ${ev.kind === 'fire' ? 'lr-fire' : ''}`;
+        el.innerHTML = `<span class="lr-ev-dot"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${SIREN}</svg></span>
+          <span class="lr-ev-label">${ev.kind === 'fire' ? 'Fire engine' : 'Ambulance'}</span>`;
+        el.style.transition = 'none';
+        el.style.left = `${xy[0].toFixed(1)}px`; el.style.top = `${xy[1].toFixed(1)}px`;
+        layer.appendChild(el);
+        marks.set(ev.id, el);
+        requestAnimationFrame(() => { el.style.transition = ''; });
+      } else {
+        el.style.left = `${xy[0].toFixed(1)}px`; el.style.top = `${xy[1].toFixed(1)}px`;
+      }
+    });
+    marks.forEach((el, id) => { if (!seen.has(id)) { el.remove(); marks.delete(id); } });
+    svg.innerHTML = paths;
+  }
+
+  // hide the drawing while the map is being dragged or zoomed; redraw when it settles
+  function startMove() {
+    moving = true;
+    const layer = document.getElementById(LAYER);
+    if (layer) { layer.querySelector('svg').innerHTML = ''; marks.forEach((m) => m.remove()); marks.clear(); }
+    clearTimeout(moveT);
+    moveT = setTimeout(() => { moving = false; drawVehicles(); }, 700);
+  }
+  ['wheel', 'mousedown', 'touchstart', 'keydown'].forEach((t) => addEventListener(t, (e) => {
+    if (e.type === 'keydown' && !['+', '-', '=', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+    if (e.target.closest && e.target.closest('#' + ID)) return;
+    startMove();
+  }, { capture: true, passive: true }));
+  addEventListener('mousemove', (e) => { if (e.buttons && moving) startMove(); }, { capture: true, passive: true });
+  let lastHref = location.href;
+  setInterval(() => { if (location.href !== lastHref) { lastHref = location.href; if (!moving) drawVehicles(); } }, 250);
+  addEventListener('resize', () => drawVehicles());
+
   // ---------- the check ----------
   /** How an emergency vehicle relates to the driver, or null if it does not concern them. */
   function relation(v, me) {
@@ -292,6 +391,7 @@
         if (chrome.runtime.lastError) return;
         if (r?.ok) live = r; else live = { ...live, ok: false };
         check();
+        drawVehicles();
       });
     } catch { /* extension reloaded */ }
   }
