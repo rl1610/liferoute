@@ -7,7 +7,8 @@
  * 2. Voice alerts: while driving, the page keeps a near-silent audio loop
  *    playing (so Android keeps it running with the screen locked or Google
  *    Maps in front) and speaks every alert with recorded voice clips.
- * 4. Demo: the server sends a demo ambulance along real roads to this phone.
+ * 4. Demo: the server sends a demo emergency vehicle (ambulance, fire engine
+ *    or police car, at random) along real roads to this phone.
  * The server checks every 10 s whether a live emergency vehicle will meet the
  * driver and sends the push; the service worker (sw.js) shows it and hands it
  * to this page when voice alerts are on.
@@ -73,7 +74,7 @@
   /** The clips that say this alert. */
   function clipsFor(n) {
     if (n.kind === 'test') return ['test'];
-    const kind = /^fire/i.test(n.title) ? 'k-fire' : 'k-ambulance';
+    const kind = /^fire/i.test(n.title) ? 'k-fire' : /^police/i.test(n.title) ? 'k-police' : 'k-ambulance';
     if (n.kind === 'passed') return [kind, 'passed'];
     if (/very close/i.test(n.title) || (n.eta ?? 99) < 45) return ['attention', kind, 'in-0'];
     const ms = MS.find((m) => (n.eta ?? 1800) <= m * 60) || 30;
@@ -246,7 +247,7 @@
     player = player || new Audio();
     keepAlive();
     mediaSession(true);
-    ['attention', 'k-ambulance', 'k-fire', 'in-0', 'adv', 'passed', 'test'].forEach((c) => loadClip(c).catch(() => {}));
+    ['attention', 'k-ambulance', 'k-fire', 'k-police', 'in-0', 'adv', 'passed', 'test'].forEach((c) => loadClip(c).catch(() => {}));
     if (!opts.noMaps) {
       // Chrome cannot START a sound once the page is in the background, only keep one
       // going: open Google Maps once the background sound is really playing (and still
@@ -300,7 +301,8 @@
     });
   }
 
-  // ---------------------------------------------------------------- demo: send an ambulance to me
+  // ---------------------------------------------------------------- demo: send an emergency vehicle to me
+  const kindWord = (k) => (k === 'fire' ? 'fire engine' : k === 'police' ? 'police car' : 'ambulance');
   let demoSecs = 180, demoTimer = null, demoEnd = 0, demo = null;
   const metres = (a, b) => Math.hypot((b[0] - a[0]) * 111320, (b[1] - a[1]) * 111320 * Math.cos(a[0] * Math.PI / 180));
   function offset(p, m, deg) {
@@ -314,7 +316,7 @@
   const whereAmI = () => new Promise((resolve, reject) => {
     if (!navigator.geolocation) { reject(new Error('Location is not available on this phone.')); return; }
     navigator.geolocation.getCurrentPosition((p) => resolve([p.coords.latitude, p.coords.longitude]),
-      () => reject(new Error('Allow location so the ambulance knows where you are.')), { enableHighAccuracy: true, timeout: 15000, maximumAge: 20000 });
+      () => reject(new Error('Allow location so the emergency vehicle knows where you are.')), { enableHighAccuracy: true, timeout: 15000, maximumAge: 20000 });
   });
   /** A road route from a few km away, through the phone's position, and a little beyond. */
   async function demoRoute(P, secs) {
@@ -352,9 +354,9 @@
   function tickDemo() {
     const left = Math.round((demoEnd - Date.now()) / 1000);
     if (left > 0) {
-      $('demo-msg').innerHTML = `<span class="ph__live">Demo ambulance on its way</span>Reaches you in about <span class="num">${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}</span>`;
+      $('demo-msg').innerHTML = `<span class="ph__live">Demo ${kindWord(demo && demo.kind)} on its way</span>Reaches you in about <span class="num">${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}</span>`;
     } else if (left > -100) {
-      $('demo-msg').innerHTML = '<span class="ph__live">Demo ambulance passing you</span>';
+      $('demo-msg').innerHTML = `<span class="ph__live">Demo ${kindWord(demo && demo.kind)} passing you</span>`;
     } else {
       endDemo('Demo finished. You can send another one.');
     }
@@ -370,14 +372,14 @@
     $('demo-msg').textContent = 'Finding where you are…';
     try {
       const P = lastFix || await whereAmI();
-      $('demo-msg').textContent = 'Finding a road route for the ambulance…';
+      $('demo-msg').textContent = 'Finding a road route for the emergency vehicle…';
       const r = await demoRoute(P, demoSecs);
       const out = await api('phone/demo', { ...auth(), line: r.line, here: r.here, seconds: demoSecs });
-      demo = r; lastSaid = '';
+      demo = { ...r, kind: out.kind }; lastSaid = '';
       demoEnd = Date.now() + out.eta * 1000;
       $('demo-run').hidden = false;
       clearInterval(demoTimer); tickDemo(); demoTimer = setInterval(tickDemo, 1000);
-      toast('The demo ambulance has set off');
+      toast(`The demo ${kindWord(out.kind)} has set off`);
     } catch (e) {
       $('demo-msg').textContent = e.message || 'Could not start the demo.';
       if (e.status === 401) turnOff();
@@ -398,7 +400,8 @@
   const evIcon = (kind) => {
     const el = document.createElement('div');
     el.className = 'mk-ev';
-    try { el.appendChild(lucide.createElement(lucide.icons[kind === 'fire' ? 'Flame' : 'Ambulance'])); } catch { el.textContent = '+'; }
+    if (kind === 'fire' || kind === 'police') el.classList.add(`mk-ev--${kind}`);
+    try { el.appendChild(lucide.createElement(lucide.icons[kind === 'fire' ? 'Flame' : kind === 'police' ? 'Shield' : 'Ambulance'])); } catch { el.textContent = '+'; }
     return el;
   };
   /** Moves a marker smoothly from where it is to p over ~2.4 s (until the next update), so the vehicle visibly drives. */
@@ -532,7 +535,7 @@
     try {
       const live = await (await fetch(`${API}/live`, { cache: 'no-store' })).json();
       const ref = note && note.lat ? [note.lat, note.lng] : null;
-      let near = (live.vehicles || []).filter((v) => v.kind !== 'police' && (!ref || Math.hypot(v.p[0] - ref[0], (v.p[1] - ref[1]) * 0.94) < 0.15));
+      let near = (live.vehicles || []).filter((v) => (!ref || Math.hypot(v.p[0] - ref[0], (v.p[1] - ref[1]) * 0.94) < 0.15));
       // an alert is about one vehicle: show that one (other units on duty nearby would only confuse)
       const mine = note && note.ev ? near.filter((v) => v.id === note.ev) : [];
       if (mine.length) near = mine;

@@ -77,3 +77,8 @@ body.light { background: #F1F5F9; color: var(--on-surface); }
 
 /* Google Maps markers are anchored at their bottom edge: centre ours on the position */
 .is-google .mk-ev, .is-google .mk-me { transform: translateY(50%); }
+
+/* emergency vehicle markers by kind */
+.mk-ev--fire { background: #EA580C; }
+.mk-ev--police { background: #1D4ED8; animation-name: ph-pulse-blue; }
+@keyframes ph-pulse-blue { 0% { box-shadow: 0 0 0 0 rgba(29, 78, 216, 0.55); } 100% { box-shadow: 0 0 0 16px rgba(29, 78, 216, 0); } }

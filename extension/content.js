@@ -15,7 +15,7 @@
  * centre and zoom that Google Maps keeps in the address bar.
  * Without directions it watches the place shown on the map instead.
  * Privacy: only a count, a distance band and a direction are shown — never
- * exact positions, destinations, unit IDs or police vehicles.
+ * exact positions, destinations or unit IDs.
  */
 (() => {
   const WARN_M = 2500, CRITICAL_M = 700, ON_ROUTE_M = 80, OVERLAP_M = 60, MIN_OVERLAP = 150;
@@ -207,7 +207,7 @@
   const kmShort = (m) => (m < 1000 ? `${Math.round(m / 50) * 50} m` : `${(Math.round(m / 100) / 10).toString()} km`);
   const minText = (s) => (s < 60 ? 'less than a minute' : `${Math.ceil(s / 60)} min`);
   const minSay = (s) => (s < 60 ? 'less than a minute' : `${Math.ceil(s / 60)} minute${Math.ceil(s / 60) === 1 ? '' : 's'}`);
-  const kindWord = (v, n) => (n > 1 ? 'emergency vehicles' : v.kind === 'fire' ? 'fire engine' : v.kind === 'ambulance' ? 'ambulance' : 'emergency vehicle');
+  const kindWord = (v, n) => (n > 1 ? 'emergency vehicles' : v.kind === 'fire' ? 'fire engine' : v.kind === 'ambulance' ? 'ambulance' : v.kind === 'police' ? 'police car' : 'emergency vehicle');
   const MILESTONES = [30, 20, 15, 10, 5, 3, 2, 1];
   const spokenAt = new Map();   // vehicle id -> last milestone (minutes) announced
 
@@ -224,7 +224,7 @@
     const more = n > 1 ? ` (${n} on your route)` : '';
     const from = compass(me, v.p);
     let title, sub, say;
-    const An = n > 1 ? `${NUM[n] || n} emergency vehicles` : word === 'ambulance' ? 'An ambulance' : word === 'fire engine' ? 'A fire engine' : 'An emergency vehicle';
+    const An = n > 1 ? `${NUM[n] || n} emergency vehicles` : word === 'ambulance' ? 'An ambulance' : word === 'fire engine' ? 'A fire engine' : word === 'police car' ? 'A police car' : 'An emergency vehicle';
     const heavyTip = 'Traffic is heavy there: start making a clear lane now. Move left and do not block junctions.';
     if (r.kind === 'infront') {
       title = `${Word} on your route ahead of you`;
@@ -304,7 +304,8 @@
     return [rect.left + rect.width / 2 + wx(p[1]) - wx(v.c[1]), rect.top + rect.height / 2 + wy(p[0]) - wy(v.c[0])];
   }
 
-  // Lucide "ambulance" and "flame" icons
+  // Lucide "ambulance", "flame" and "shield" icons
+  const SHIELD = '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>';
   const AMBULANCE = '<path d="M10 10H6"/><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.28a1 1 0 0 0-.684-.948l-1.923-.641a1 1 0 0 1-.578-.502l-1.539-3.076A1 1 0 0 0 16.382 8H14"/><path d="M8 8v4"/><path d="M9 18h6"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/>';
   const FLAME = '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>';
   let moving = false, moveT = null;
@@ -368,8 +369,8 @@
     let paths = '';
     const seen = new Set();
     tracked.forEach(({ v: ev, r: info, hits }, id) => {
-      if (ev.kind === 'police' || !ev.p || (hits || 0) < 2) return;
-      const name = ev.kind === 'fire' ? 'Fire engine' : 'Ambulance';
+      if (!ev.p || (hits || 0) < 2) return;
+      const name = ev.kind === 'fire' ? 'Fire engine' : ev.kind === 'police' ? 'Police car' : 'Ambulance';
       const label = info.kind === 'infront' ? `${name} · ahead of you` : `${name} · ${minText(info.eta)}`;
       if (ev.ahead && ev.ahead.length > 1) {
         const pts = ev.ahead.map((p) => toScreen(p, view, rectNow).map((n) => n.toFixed(1)).join(',')).join(' ');
@@ -379,8 +380,8 @@
       let mk = marks.get(id);
       if (!mk) {
         const el = document.createElement('div');
-        el.className = `lr-ev lr-concern ${ev.kind === 'fire' ? 'lr-fire' : ''}`;
-        el.innerHTML = `<span class="lr-ev-arrow"></span><span class="lr-ev-dot"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ev.kind === 'fire' ? FLAME : AMBULANCE}</svg></span><span class="lr-ev-label"></span>`;
+        el.className = `lr-ev lr-concern ${ev.kind === 'fire' ? 'lr-fire' : ev.kind === 'police' ? 'lr-police' : ''}`;
+        el.innerHTML = `<span class="lr-ev-arrow"></span><span class="lr-ev-dot"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ev.kind === 'fire' ? FLAME : ev.kind === 'police' ? SHIELD : AMBULANCE}</svg></span><span class="lr-ev-label"></span>`;
         layer.appendChild(el);
         mk = { el, fix: { p: ev.p, t: Date.now(), ahead: ev.ahead, speed: 0 } };
         marks.set(id, mk);

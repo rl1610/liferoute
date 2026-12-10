@@ -147,7 +147,7 @@ LR.emergency = (() => {
       const lv = LR.ai.LEVELS[s.level];
       L.marker([c.lat, c.lng], { icon: divIcon('mk--cam', icon('cctv'), 26) })
         .on('add', (e) => { e.target.getElement().firstChild.style.background = lv.colour; })
-        .bindPopup(`<b>${esc(c.name)}</b><br>${lv.label} · <span class="num">${Math.round(s.speed)} km/h</span>${s.seen !== null && s.seen !== undefined ? `<br><span class="num">${s.seen}</span> vehicles in view` : ''}${s.oracle ? `<br>AI: ${esc(s.oracle.summary)}` : ''}<br>${s.aiForecast ? 'AI forecast, congestion' : 'Congestion'} in 30 min: <b class="num">${Math.round(s.prob * 100)}%</b>`)
+        .bindPopup(`<b>${esc(c.name)}</b><br>${lv.label} · <span class="num">${Math.round(s.speed)} km/h</span>${s.seen !== null && s.seen !== undefined ? `<br><span class="num">${s.seen}</span> vehicles in view` : ''}<br>Congestion in 30 min: <b class="num">${Math.round(s.prob * 100)}%</b>`)
         .addTo(layers.cams);
     });
     paint();
@@ -690,14 +690,11 @@ LR.emergency = (() => {
       const f = (k) => el.querySelector(`[data-f=${k}]`);
       f('meta').innerHTML = `<span class="mono">${c.id}</span>${r ? `<span class="num">${r.count} vehicle${r.count === 1 ? "" : "s"} detected</span>` : `<span class="num">${s.count} veh/min (estimate)</span>`}<span class="num">${Math.round(s.speed)} km/h</span>${s.obstruction ? '<span style="color:#EF4444">Road blocked</span>' : ''}`;
       f('level').textContent = lv.label; f('level').style.color = lv.colour;
-      f('prob').textContent = s.aiForecast ? `AI: ${pc}% in 30 min` : `${pc}% in 30 min (estimate)`;
+      f('prob').textContent = `${pc}% in 30 min`;
       f('bar').style.width = `${pc}%`; f('bar').style.background = pc > 70 ? '#EF4444' : pc > 40 ? '#F59E0B' : '#22C55E';
       const o = r && r.oracle;
       f('ai').innerHTML = !r ? '<span class="muted">Analysing footage…</span>'
-        : `<span class="muted">${esc(r.label || '')}</span><br>`
-          + (o ? `<b>AI now:</b> ${esc(o.congestion)}${o.blocked ? `, road blocked (${esc(o.obstruction)})` : ''}. ${esc(o.summary)}`
-                 + (s.aiForecast ? `<br><b>AI forecast (30 min):</b> ${esc(s.forecast || '')}, <span class="num">${pc}%</span> chance of heavy traffic${s.forecastReason ? ` · ${esc(s.forecastReason)}` : ''}` : '')
-               : '<span class="muted">AI analysis pending…</span>');
+        : `<span class="muted">${esc(r.label || '')}</span>${o && o.blocked ? `<br><b style="color:#EF4444">Road blocked</b> (${esc(o.obstruction)})` : ''}`;
       const pick = f('pick');
       if (document.activeElement !== pick) pick.value = LR.vision.choice(c.id);
       if (r && drawn[c.id] !== r.key) { drawn[c.id] = r.key; LR.vision.draw(f('shot'), r); }

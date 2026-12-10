@@ -10,7 +10,8 @@
 -- Chrome shows it even when closed (ringing + vibrating); while the phone's
 -- voice mode is on, the page speaks it, also with the screen locked.
 --
--- Demo for the jury (one phone): /phone/demo sends a demo ambulance along a
+-- Demo for the jury (one phone): /phone/demo sends a demo emergency vehicle
+-- (ambulance, fire engine or police car, at random) along a
 -- real road route to the phone; the 2 s job "drive" moves it and publishes
 -- it in lr_live like a real crew, so it also shows on the website and in the
 -- Google Maps extension.
@@ -111,9 +112,11 @@ CREATE TABLE IF NOT EXISTS lr_demo (
 )
 /
 
--- the demo unit: nobody can sign in with it (random PIN hash)
+-- the demo units: nobody can sign in with them (random PIN hash)
 MERGE INTO lr_units u
-USING (SELECT 'AMB-DEMO' id, 'ambulance' kind, 'SAMU ambulance (demo)' service FROM dual) s
+USING (SELECT 'AMB-DEMO' id, 'ambulance' kind, 'SAMU ambulance (demo)' service FROM dual UNION ALL
+       SELECT 'FIRE-DEMO', 'fire', 'Fire and Rescue Service (demo)' FROM dual UNION ALL
+       SELECT 'POL-DEMO', 'police', 'Police (demo)' FROM dual) s
 ON (u.id = s.id)
 WHEN NOT MATCHED THEN INSERT (id, kind, service, pin_hash) VALUES (s.id, s.kind, s.service, DBMS_CRYPTO.RANDOMBYTES(32))
 /
@@ -586,6 +589,7 @@ CREATE OR REPLACE PACKAGE BODY liferoute_phone AS
     l_hp   pt_t; d BINARY_DOUBLE; di PLS_INTEGER;
     l_hm   NUMBER; l_secs NUMBER; l_speed NUMBER;
     l_len  NUMBER; l_lat NUMBER; l_lng NUMBER;
+    l_pick PLS_INTEGER; l_kind VARCHAR2(20);
     l_unit VARCHAR2(30);
     l_n    PLS_INTEGER;
     l_out  JSON_OBJECT_T := JSON_OBJECT_T();
@@ -615,9 +619,12 @@ CREATE OR REPLACE PACKAGE BODY liferoute_phone AS
     l_secs := NVL(l_in.get_number('seconds'), 180);
     IF l_secs < 60 OR l_secs > 1800 THEN fail(400, 'Choose between 1 and 30 minutes.'); END IF;
     l_speed := ROUND(GREATEST(5, LEAST(35, l_hm / l_secs)), 2);
-    l_unit := 'AMB-DEMO#' || SUBSTR(l_sub, 1, 8);
-    DELETE FROM lr_live WHERE unit_id = l_unit;
-    DELETE FROM lr_push_state WHERE sub_id = l_sub AND vehicle = l_unit;
+    -- an emergency vehicle picked at random: ambulance, fire engine or police car
+    l_pick := TRUNC(DBMS_RANDOM.VALUE(0, 3));
+    l_kind := CASE l_pick WHEN 0 THEN 'ambulance' WHEN 1 THEN 'fire' ELSE 'police' END;
+    l_unit := CASE l_pick WHEN 0 THEN 'AMB' WHEN 1 THEN 'FIRE' ELSE 'POL' END || '-DEMO#' || SUBSTR(l_sub, 1, 8);
+    DELETE FROM lr_live WHERE unit_id LIKE '%-DEMO#' || SUBSTR(l_sub, 1, 8);
+    DELETE FROM lr_push_state WHERE sub_id = l_sub AND vehicle LIKE '%-DEMO#%';
     DELETE FROM lr_push_note WHERE sub_id = l_sub;
     l_len := ROUND(l_c(l_c.COUNT)); l_lat := ROUND(l_hp.lat, 6); l_lng := ROUND(l_hp.lng, 6);
     MERGE INTO lr_demo dm USING (SELECT l_sub sid FROM dual) x ON (dm.sub_id = x.sid)
@@ -628,6 +635,7 @@ CREATE OR REPLACE PACKAGE BODY liferoute_phone AS
     COMMIT;
     drive;
     l_out.put('ok', TRUE);
+    l_out.put('kind', l_kind);
     l_out.put('eta', ROUND(l_hm / l_speed));
     l_out.put('speed', l_speed);
     l_out.put('distance', ROUND(l_hm));
@@ -639,8 +647,8 @@ CREATE OR REPLACE PACKAGE BODY liferoute_phone AS
     l_sub VARCHAR2(32);
   BEGIN
     l_sub := auth(body_json(p_body));
-    DELETE FROM lr_live WHERE unit_id = 'AMB-DEMO#' || SUBSTR(l_sub, 1, 8);
-    DELETE FROM lr_push_state WHERE sub_id = l_sub AND vehicle = 'AMB-DEMO#' || SUBSTR(l_sub, 1, 8);
+    DELETE FROM lr_live WHERE unit_id LIKE '%-DEMO#' || SUBSTR(l_sub, 1, 8);
+    DELETE FROM lr_push_state WHERE sub_id = l_sub AND vehicle LIKE '%-DEMO#%';
     DELETE FROM lr_demo WHERE sub_id = l_sub;
     COMMIT;
     send(200, '{"ok":true}');
@@ -659,7 +667,7 @@ CREATE OR REPLACE PACKAGE BODY liferoute_phone AS
     l_unit VARCHAR2(30); l_line CLOB; l_speed NUMBER; l_lat NUMBER; l_lng NUMBER; l_eta NUMBER;
   BEGIN
     -- demo ambulances whose demo ended
-    DELETE FROM lr_live WHERE unit_id LIKE 'AMB-DEMO#%' AND unit_id NOT IN (SELECT unit_id FROM lr_demo);
+    DELETE FROM lr_live WHERE unit_id LIKE '%-DEMO#%' AND unit_id NOT IN (SELECT unit_id FROM lr_demo);
     FOR dm IN (SELECT d.*, EXTRACT(DAY FROM (SYSTIMESTAMP - d.started)) * 86400 + EXTRACT(HOUR FROM (SYSTIMESTAMP - d.started)) * 3600
                           + EXTRACT(MINUTE FROM (SYSTIMESTAMP - d.started)) * 60 + EXTRACT(SECOND FROM (SYSTIMESTAMP - d.started)) secs
                  FROM lr_demo d) LOOP
@@ -832,7 +840,7 @@ CREATE OR REPLACE PACKAGE BODY liferoute_phone AS
 
       FOR v IN (SELECT l.unit_id, l.lat, l.lng, l.ahead, l.pace, l.jams, u.kind
                   FROM lr_live l JOIN lr_units u ON u.id = REGEXP_SUBSTR(l.unit_id, '^[^#]+')
-                 WHERE l.updated > SYSTIMESTAMP - INTERVAL '20' SECOND AND u.kind <> 'police' AND l.ahead IS NOT NULL) LOOP
+                 WHERE l.updated > SYSTIMESTAMP - INTERVAL '20' SECOND AND l.ahead IS NOT NULL) LOOP
         seen(s.id || '|' || v.unit_id) := TRUE;
         va := load_line(v.ahead); vc := cumulative(va);
         CONTINUE WHEN va.COUNT < 2;
@@ -842,7 +850,7 @@ CREATE OR REPLACE PACKAGE BODY liferoute_phone AS
           SELECT * INTO prev FROM lr_push_state WHERE sub_id = s.id AND vehicle = v.unit_id;
         EXCEPTION WHEN NO_DATA_FOUND THEN prev.sub_id := NULL;
         END;
-        word := CASE v.kind WHEN 'fire' THEN 'fire engine' ELSE 'ambulance' END;
+        word := CASE v.kind WHEN 'fire' THEN 'fire engine' WHEN 'police' THEN 'police car' ELSE 'ambulance' END;
         win := CASE WHEN heavy THEN 40 ELSE 30 END * 60;
         IF eta IS NOT NULL AND eta <= win AND NVL(prev.passed, 0) = 0 THEN
           ms := CASE WHEN eta < 45 OR road < 700 THEN 0

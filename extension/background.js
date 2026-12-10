@@ -3,7 +3,7 @@
  *  - fetches the live emergency vehicles from the LifeRoute live service (Oracle Cloud);
  *  - computes the driver's road route between the Google Maps waypoints (OSRM);
  *  - speaks alerts with chrome.tts (works without clicking on the page).
- * Drivers get no police vehicles, unit IDs or destinations: only position and
+ * Drivers get no unit IDs or destinations: only position and
  * the next few km of each emergency vehicle's route.
  */
 const LIVE = 'https://ga0fb18922eafd0-spytrashdb.adb.uk-london-1.oraclecloudapps.com/ords/admin/liferoute/live';

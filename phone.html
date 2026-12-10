@@ -34,7 +34,7 @@
     <!-- 1. alerts -->
     <section class="card ph__card" id="s1">
       <div class="ph__cardhead"><span class="ph__ico"><i data-lucide="bell"></i></span><h2 class="title-md">Emergency alerts</h2></div>
-      <p class="body-md muted">Your phone rings and shows the alert when an ambulance or fire engine is about to reach you, even with Chrome closed.</p>
+      <p class="body-md muted">Your phone rings and shows the alert when an emergency vehicle (ambulance, fire engine or police) is about to reach you, even with Chrome closed.</p>
       <div id="s1-body"></div>
     </section>
 
@@ -54,15 +54,15 @@
 
     <!-- demo -->
     <section class="card ph__card ph__demo" id="s-demo">
-      <div class="ph__cardhead"><span class="ph__ico ph__ico--demo"><i data-lucide="ambulance"></i></span><h2 class="title-md">Demo ambulance</h2></div>
-      <p class="body-md muted">For presentations: a demo ambulance drives to you on real roads, and your phone warns you until it has passed.</p>
-      <div class="ph__seg" id="demo-mins" role="group" aria-label="Minutes until the ambulance reaches you">
+      <div class="ph__cardhead"><span class="ph__ico ph__ico--demo"><i data-lucide="siren"></i></span><h2 class="title-md">Demo emergency vehicle</h2></div>
+      <p class="body-md muted">For presentations: an emergency vehicle, picked at random (ambulance, fire engine or police car), drives to you on real roads, and your phone warns you until it has passed.</p>
+      <div class="ph__seg" id="demo-mins" role="group" aria-label="Minutes until the emergency vehicle reaches you">
         <button type="button" data-s="120" aria-pressed="false">2 min</button>
         <button type="button" data-s="180" aria-pressed="true">3 min</button>
         <button type="button" data-s="300" aria-pressed="false">5 min</button>
         <button type="button" data-s="600" aria-pressed="false">10 min</button>
       </div>
-      <button class="button-primary button-with-icon ph__demobtn" id="demo-btn" disabled><i data-lucide="siren"></i>Send the demo ambulance</button>
+      <button class="button-primary button-with-icon ph__demobtn" id="demo-btn" disabled><i data-lucide="siren"></i>Send a demo emergency vehicle</button>
       <p class="body-md ph__msg" id="demo-msg" aria-live="polite"></p>
       <div class="button-row" id="demo-run" hidden>
         <button class="button-secondary button-with-icon" id="demo-map"><i data-lucide="map"></i>Watch it on the map</button>
