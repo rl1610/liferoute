@@ -34,21 +34,25 @@
           </span>
           <i data-lucide="chevron-right" class="role__chev"></i>
         </button>
-        <button class="card card-interactive role role--civilian" data-go="civilian">
-          <span class="role__icon"><i data-lucide="car"></i></span>
+        <div class="card role role--civilian role--ext">
+          <span class="role__icon"><i data-lucide="puzzle"></i></span>
           <span class="role__text">
-            <span class="title-md">Civilian driver</span>
-            <span class="body-md muted">Turn-by-turn navigation in your browser, nothing to install. You are warned when an emergency vehicle will use your route, and see it approaching.</span>
+            <span class="title-md">Civilian drivers · on Google Maps</span>
+            <span class="body-md muted">No app: add the LifeRoute extension to Google Maps. When an emergency vehicle will use your route, Google Maps shows an alert with a radar of the vehicle approaching, and reads it out.</span>
           </span>
-          <i data-lucide="chevron-right" class="role__chev"></i>
-        </button>
+        </div>
+        <div class="ext-actions">
+          <a class="button-primary button-with-icon button-blue" href="liferoute-google-maps-extension.zip" download>
+            <i data-lucide="download"></i>Download extension</a>
+          <a class="button-secondary button-with-icon" href="https://www.google.com/maps/dir/Pailles,+Mauritius/Bagatelle+Mall+of+Mauritius/" target="_blank" rel="noopener"><i data-lucide="map"></i>Open Google Maps</a>
+        </div>
         <details class="demo how">
-          <summary class="label-lg">Try it with two devices</summary>
+          <summary class="label-lg">How to add it and try it</summary>
           <ol class="body-md">
-            <li><b>Ambulance</b> (device 1): Emergency services → Sign in → <b>Victoria Hospital</b> → <b>Start Emergency Navigation</b>. It sets off from Port Louis down the M1.</li>
-            <li><b>Driver</b> (device 2): Civilian driver → <b>Turn on voice alerts</b>. The car starts at Pailles on the M1. Choose <b>Bagatelle Mall</b> → <b>Continue to Navigation</b>.</li>
-            <li>The driver is warned that an emergency vehicle will use their route, sees it approaching on the map, hears it counted down as it gets close, and is offered a route that keeps the way clear.</li>
-            <li>On real roads, both use <b>My GPS location</b> instead.</li>
+            <li>Download the extension and unzip it.</li>
+            <li>Chrome: open <span class="mono">chrome://extensions</span> (Edge: <span class="mono">edge://extensions</span>), turn on <b>Developer mode</b>, click <b>Load unpacked</b> and choose the unzipped <span class="mono">liferoute-google-maps-extension</span> folder.</li>
+            <li><b>Ambulance</b> (any device): Emergency services → Sign in → <b>Victoria Hospital</b> → <b>Start Emergency Navigation</b>. It sets off from Port Louis down the M1.</li>
+            <li><b>Driver</b>: on Google Maps, get directions from <b>Pailles</b> to <b>Bagatelle Mall</b> (or press <b>Open Google Maps</b>). The extension warns that an emergency vehicle will use the route, shows it approaching on the radar, and counts it down as it gets close.</li>
           </ol>
         </details>
       </div>
@@ -141,34 +145,6 @@
     </div>
   </section>
 
-  <!-- ===================== Civilian navigation ===================== -->
-  <section class="screen light" id="s-civilian" aria-label="Civilian navigation" hidden>
-    <div class="map" id="cmap"></div>
-
-    <header class="topbar">
-      <button class="button-icon" data-go="start" aria-label="Back"><i data-lucide="arrow-left"></i></button>
-      <span class="topbar__spacer"></span>
-      <button class="button-icon" id="c-sound" aria-pressed="true" aria-label="Voice alerts on"><i data-lucide="volume-2"></i></button>
-    </header>
-
-    <div class="nav-banner" id="c-banner" hidden>
-      <i data-lucide="arrow-up" id="c-turn-icon"></i>
-      <div>
-        <div class="headline-md" id="c-turn">Head north</div>
-        <div class="body-md" id="c-turn-dist">200 m</div>
-      </div>
-    </div>
-
-    <div class="ev-alert" id="c-alert" role="alert" hidden>
-      <div class="ev-alert__icon"><i data-lucide="siren"></i></div>
-      <div class="ev-alert__text">
-        <div class="title-md" id="c-alert-title">2 emergency vehicles approaching</div>
-        <div class="body-md" id="c-alert-sub">Within 1 km behind you. Keep left and give way.</div>
-      </div>
-    </div>
-
-    <div class="sheet" id="c-sheet"></div>
-  </section>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
@@ -185,7 +161,6 @@
   <script src="js/bus.js"></script>
   <script src="js/ui.js"></script>
   <script src="js/emergency.js"></script>
-  <script src="js/civilian.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
