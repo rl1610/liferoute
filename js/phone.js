@@ -486,17 +486,102 @@
   $('demo-map').onclick = () => { location.hash = '#alert'; };
 
   // ---------------------------------------------------------------- live alert view (opened from a notification)
-  let amap = null, evLayer = null, mineLayer = null, alertTimer = null, note = null;
+  // Shown on Google Maps (key restricted to this website; at most 300 map loads a day).
+  // If Google Maps cannot load, the same view falls back to OpenStreetMap.
+  const GMAPS_KEY = 'AIzaSyBKlRUOMKfNqMmto-6Wx5Ot_-H6hnRmSqc';
+  let view = null, alertTimer = null, note = null;
+  const evIcon = (kind) => {
+    const el = document.createElement('div');
+    el.className = 'mk-ev';
+    try { el.appendChild(lucide.createElement(lucide.icons[kind === 'fire' ? 'Flame' : 'Ambulance'])); } catch { el.textContent = '+'; }
+    return el;
+  };
+  function loadGoogle() {
+    if (window.google && google.maps && google.maps.importLibrary) return Promise.resolve();
+    return (loadGoogle.p = loadGoogle.p || new Promise((resolve, reject) => {
+      window.__lrGmReady = resolve;
+      window.gm_authFailure = () => { if (view && view.google) useLeaflet(); };   // key refused / over the daily limit
+      const sc = document.createElement('script');
+      sc.src = `https://maps.googleapis.com/maps/api/js?key=${GMAPS_KEY}&v=weekly&loading=async&callback=__lrGmReady`;
+      sc.async = true; sc.onerror = reject;
+      document.head.appendChild(sc);
+      setTimeout(() => reject(new Error('Google Maps did not load')), 9000);
+    }));
+  }
+  async function googleView() {
+    await loadGoogle();
+    const { Map } = await google.maps.importLibrary('maps');
+    const { AdvancedMarkerElement } = await google.maps.importLibrary('marker');
+    const el = $('amap'); el.innerHTML = ''; el.classList.add('is-google');
+    const map = new Map(el, { center: { lat: -20.25, lng: 57.55 }, zoom: 12, mapId: 'DEMO_MAP_ID', disableDefaultUI: true, zoomControl: true, gestureHandling: 'greedy', clickableIcons: false });
+    const ll = (p) => ({ lat: p[0], lng: p[1] });
+    let lines = [];
+    const marks = {};
+    const mark = (id, pos, content) => {
+      if (marks[id]) marks[id].position = ll(pos);
+      else marks[id] = new AdvancedMarkerElement({ map, position: ll(pos), content });
+    };
+    return {
+      google: true,
+      lines(list) {
+        lines.forEach((l) => l.setMap(null));
+        lines = list.map(([pts, st]) => new google.maps.Polyline(st.dash
+          ? { map, path: pts.map(ll), strokeOpacity: 0, icons: [{ icon: { path: 'M 0,-1 0,1', strokeOpacity: 1, strokeColor: st.color, strokeWeight: 4, scale: 3 }, offset: '0', repeat: '14px' }] }
+          : { map, path: pts.map(ll), strokeColor: st.color, strokeWeight: st.weight || 5, strokeOpacity: st.opacity ?? 0.85 }));
+      },
+      vehicles(list) {
+        const keep = new Set(list.map((v) => 'ev' + v.id));
+        Object.keys(marks).filter((k) => k.startsWith('ev') && !keep.has(k)).forEach((k) => { marks[k].map = null; delete marks[k]; });
+        list.forEach((v) => mark('ev' + v.id, v.p, evIcon(v.kind)));
+      },
+      me(pos) {
+        if (!pos) return;
+        const d = document.createElement('div'); d.className = 'mk-me';
+        mark('me', pos, d);
+      },
+      fit(pts) {
+        if (!pts.length) return;
+        const bb = new google.maps.LatLngBounds();
+        pts.forEach((p) => bb.extend(ll(p)));
+        map.fitBounds(bb, { top: 120, bottom: 160, left: 24, right: 24 });
+        google.maps.event.addListenerOnce(map, 'idle', () => { if (map.getZoom() > 15) map.setZoom(15); });
+      },
+    };
+  }
+  function leafletView() {
+    const el = $('amap'); el.innerHTML = ''; el.classList.remove('is-google');
+    if (el._leaflet_id) delete el._leaflet_id;
+    const map = L.map(el, { zoomControl: false }).setView([-20.25, 57.55], 12);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+    const lineLayer = L.layerGroup().addTo(map);
+    const marks = {};
+    const mark = (id, pos, html) => {
+      if (marks[id]) marks[id].setLatLng(pos);
+      else marks[id] = L.marker(pos, { icon: L.divIcon({ className: '', html, iconSize: [36, 36], iconAnchor: [18, 18] }) }).addTo(map);
+    };
+    setTimeout(() => map.invalidateSize(), 50);
+    return {
+      google: false,
+      lines(list) {
+        lineLayer.clearLayers();
+        list.forEach(([pts, st]) => L.polyline(pts, { color: st.color, weight: st.weight || 4, opacity: st.opacity ?? 0.9, dashArray: st.dash ? '8 8' : null }).addTo(lineLayer));
+      },
+      vehicles(list) {
+        const keep = new Set(list.map((v) => 'ev' + v.id));
+        Object.keys(marks).filter((k) => k.startsWith('ev') && !keep.has(k)).forEach((k) => { map.removeLayer(marks[k]); delete marks[k]; });
+        list.forEach((v) => mark('ev' + v.id, v.p, evIcon(v.kind).outerHTML));
+      },
+      me(pos) { if (pos) mark('me', pos, '<div class="mk-me"></div>'); },
+      fit(pts) { map.invalidateSize(); if (pts.length) map.fitBounds(L.latLngBounds(pts).pad(0.15), { paddingTopLeft: [0, 110], paddingBottomRight: [0, 150], maxZoom: 15 }); },
+    };
+  }
+  function useLeaflet() { view = leafletView(); refreshAlert(true); }
+
   async function openAlert() {
     $('v-setup').hidden = true; $('v-alert').hidden = false;
-    if (!amap) {
-      amap = L.map('amap', { zoomControl: false, attributionControl: true }).setView([-20.25, 57.55], 12);
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(amap);
-      mineLayer = L.layerGroup().addTo(amap); evLayer = L.layerGroup().addTo(amap);
+    if (!view) {
+      try { view = await googleView(); } catch { view = leafletView(); }
     }
-    setTimeout(() => amap.invalidateSize(), 50);
-    mineLayer.clearLayers();
-    trips.forEach((t) => L.polyline(t.line, { color: '#2563EB', weight: 5, opacity: 0.85 }).addTo(mineLayer));
     await refreshAlert(true);
     clearInterval(alertTimer);
     alertTimer = setInterval(() => refreshAlert(false), 2500);
@@ -518,21 +603,17 @@
     // the emergency vehicle(s) near the alert, moving live
     try {
       const live = await (await fetch(`${API}/live`, { cache: 'no-store' })).json();
-      evLayer.clearLayers();
-      if (demo) L.polyline(demo.line, { color: '#94A3B8', weight: 3, opacity: 0.6 }).addTo(evLayer);
       const ref = note && note.lat ? [note.lat, note.lng] : null;
       const near = (live.vehicles || []).filter((v) => v.kind !== 'police' && (!ref || Math.hypot(v.p[0] - ref[0], (v.p[1] - ref[1]) * 0.94) < 0.15));
-      near.forEach((v) => {
-        if (v.ahead) L.polyline(v.ahead, { color: '#EF4444', weight: 4, opacity: 0.9, dashArray: '8 8' }).addTo(evLayer);
-        L.marker(v.p, { icon: L.divIcon({ className: '', html: `<div class="mk-ev"><i data-lucide="${v.kind === 'fire' ? 'flame' : 'ambulance'}"></i></div>`, iconSize: [36, 36], iconAnchor: [18, 18] }) }).addTo(evLayer);
-      });
-      const mePos = demo ? demo.here : lastFix;
-      if (mePos) L.marker(mePos, { icon: L.divIcon({ className: '', html: '<div class="mk-me"></div>', iconSize: [22, 22], iconAnchor: [11, 11] }) }).addTo(evLayer);
-      paint();
+      const lines = trips.map((t) => [t.line, { color: '#2563EB', weight: 5 }]);
+      if (demo) lines.push([demo.line, { color: '#94A3B8', weight: 3, opacity: 0.6 }]);
+      near.forEach((v) => { if (v.ahead) lines.push([v.ahead, { color: '#EF4444', dash: true }]); });
+      view.lines(lines);
+      view.vehicles(near);
+      view.me(demo ? demo.here : lastFix);
       if (first) {
         const pts = demo ? [...demo.line, ...near.map((v) => v.p)] : [...near.map((v) => v.p), ...(lastFix ? [lastFix] : []), ...trips.flatMap((t) => t.line)];
-        amap.invalidateSize();
-        if (pts.length) amap.fitBounds(L.latLngBounds(pts).pad(0.15), { paddingTopLeft: [0, 110], paddingBottomRight: [0, 150], maxZoom: 15 });
+        view.fit(pts);
       }
     } catch { /* offline */ }
     if (voiceOn && note && (note.age ?? 999) < 90) announce(note);     // voice mode: new alerts are spoken as they come

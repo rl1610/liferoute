@@ -52,3 +52,6 @@ body.light { background: var(--surface); color: var(--on-surface); }
 .ph__live { display: flex; gap: 8px; align-items: center; color: #15803D; font-weight: 600; }
 .ph__live::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: #16A34A; box-shadow: 0 0 0 4px rgba(22, 163, 74, 0.2); }
 
+
+/* Google Maps markers are anchored at their bottom edge: centre ours on the position */
+.is-google .mk-ev, .is-google .mk-me { transform: translateY(50%); }
