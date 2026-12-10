@@ -78,7 +78,7 @@
 
       <div class="alert alert-info">
         <i data-lucide="info"></i>
-        <p class="body-md">Prototype. Live positions go through the LifeRoute service on Oracle Cloud; camera footage is real road imagery analysed by AI; a few extra emergency units are simulated (marked as such); routes use real Mauritius roads.</p>
+        <p class="body-md">Prototype. Live positions go through the LifeRoute cloud service; camera footage is real road imagery analysed by AI; a few extra emergency units are simulated (marked as such); routes use real Mauritius roads.</p>
       </div>
     </div>
   </section>
@@ -154,7 +154,7 @@
         <h2 class="title-md">Road cameras · AI traffic recognition</h2>
         <button class="button-icon" id="cam-close" aria-label="Close"><i data-lucide="x"></i></button>
       </div>
-      <p class="body-md muted">Two AIs read each camera image: a vehicle detector (COCO-SSD) counts and boxes the vehicles, and Oracle AI (Llama 4 Scout vision on OCI) rates the congestion and spots blocked roads. Heavy traffic on your route triggers a re-route. <span id="cam-hour"></span></p>
+      <p class="body-md muted">Two AIs read each camera image: a vehicle detector (COCO-SSD) counts and boxes the vehicles, and a vision AI rates the congestion, spots blocked roads and predicts the traffic in the next 30 minutes. Heavy traffic on your route triggers a re-route. <span id="cam-hour"></span></p>
       <div class="cam-list" id="cam-list"></div>
       <p class="body-md muted cam-credits">Footage: Wikimedia Commons photos by <a href="https://commons.wikimedia.org/wiki/File:Highway_traffic_jam,_suburbs_of_Port_Louis_-_panoramio.jpg" target="_blank" rel="noopener">pyraniton</a> (CC BY 3.0) · <a href="https://commons.wikimedia.org/wiki/File:St_Jean_road_Quatre_bones_2019-09-26.jpg" target="_blank" rel="noopener">Z thomas</a> (CC BY-SA 4.0) · <a href="https://commons.wikimedia.org/wiki/File:Candos_vacoas_road_Quatre_bornes_2019-09-26.jpg" target="_blank" rel="noopener">Z thomas</a> (CC BY-SA 4.0) · <a href="https://commons.wikimedia.org/wiki/File:Malaysia_Federal_Highway_Traffic_Jam.jpg" target="_blank" rel="noopener">Countryball mys123</a> (CC BY 4.0) · <a href="https://commons.wikimedia.org/wiki/File:Traffic_Jam_on_the_M62_-_geograph.org.uk_-_7390393.jpg" target="_blank" rel="noopener">Chris Heaton</a> (CC BY-SA 2.0) · <a href="https://commons.wikimedia.org/wiki/File:Light_traffic_on_the_M50_-_looking_NE_-_geograph.org.uk_-_912549.jpg" target="_blank" rel="noopener">Pauline Eccles</a> (CC BY-SA 2.0) · <a href="https://commons.wikimedia.org/wiki/File:Half-empty_motorway_-_geograph.org.uk_-_1140736.jpg" target="_blank" rel="noopener">Stephen Craven</a> (CC BY-SA 2.0).</p>
       <label class="demo-hour">

@@ -148,27 +148,37 @@ LR.vision = (() => {
   }
 
   /** Ask Oracle AI about one footage image (cached per footage). */
+  /** Day and time the footage stands for (Mauritius time, half-hour steps): the AI forecast depends on it. */
+  function whenNow() {
+    const h = LR.ai.hourNow();
+    const d = new Date(Date.now() + 4 * 3600e3);
+    const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getUTCDay()];
+    const half = Math.floor(h * 2) / 2;
+    return `${day} ${String(Math.floor(half)).padStart(2, '0')}:${half % 1 ? '30' : '00'}`;
+  }
   function askOracle(key, src) {
-    if (!oracleCache[key]) {
-      oracleCache[key] = (async () => {
+    const when = whenNow();
+    const ck = `${key}|${when}`;
+    if (!oracleCache[ck]) {
+      oracleCache[ck] = (async () => {
         oracleState = 'working'; emit();
         const body = await toJpeg(src);
-        const res = await fetch(ORACLE_URL, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body });
+        const res = await fetch(`${ORACLE_URL}?when=${encodeURIComponent(when)}`, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body });
         const out = await res.json();
-        if (!res.ok) throw new Error(out.error || `Oracle AI error ${res.status}`);
+        if (!res.ok) throw new Error(out.error || `Traffic AI error ${res.status}`);
         oracleState = 'ok';
         return out;
       })().catch((e) => {
         console.warn('[oracle ai]', e.message);
         oracleState = 'failed';
-        delete oracleCache[key];   // try again next time
+        delete oracleCache[ck];   // try again next time
         return null;
       });
     }
-    return oracleCache[key];
+    return oracleCache[ck];
   }
 
-  /** Add the Oracle AI verdict to a camera result once it arrives. */
+  /** Add the vision AI's verdict and forecast to a camera result once it arrives. */
   function withOracle(id, key, r) {
     askOracle(key, r.src).then((o) => {
       if (!o || results[id] !== r) return;
@@ -179,15 +189,15 @@ LR.vision = (() => {
     });
   }
 
-  /** A blocked road seen by Oracle AI becomes an obstruction for routing. */
+  /** A blocked road seen by the vision AI becomes an obstruction for routing. */
   function flagObstruction(id, o) {
     const cam = LR.data.cameras.find((c) => c.id === id);
-    if (!cam || LR.data.obstructions.some((x) => x.source === `${id} (Oracle AI)`)) return;
+    if (!cam || LR.data.obstructions.some((x) => x.source === `${id} (camera AI)`)) return;
     const types = { accident: 'accident', flooding: 'flooding', roadworks: 'roadworks' };
     LR.bus.shareObstruction({
       id: `OBS-${id}`, type: types[o.obstruction] || 'debris',
       label: `${o.obstruction[0].toUpperCase()}${o.obstruction.slice(1)} seen by camera`,
-      lat: cam.lat, lng: cam.lng, source: `${id} (Oracle AI)`,
+      lat: cam.lat, lng: cam.lng, source: `${id} (camera AI)`,
     });
   }
 
@@ -209,13 +219,18 @@ LR.vision = (() => {
       for (const c of LR.data.cameras) {
         const f = footageFor(c.id);
         const key = typeof f === 'string' ? f : f.upload;
-        if (results[c.id] && results[c.id].key === key) continue;   // already analysed
+        if (results[c.id] && results[c.id].key === key) {          // already analysed:
+          const r0 = results[c.id];                                 // only ask the AI again for a new time of day
+          if (r0.when !== whenNow()) { r0.when = whenNow(); withOracle(c.id, key, r0); }
+          continue;
+        }
         let r;
         if (typeof f === 'string') r = { ...(await analyseKey(f)) };
         else {
           const d = f.kind === 'video' ? await analyseVideo(f.upload) : await detect(await loadImage(f.upload), ...(await dims(f.upload)));
           r = { ...d, key, src: d.src || f.upload, label: f.name || 'Uploaded footage', upload: true };
         }
+        r.when = whenNow();
         results[c.id] = r;
         LR.ai.setVision(c.id, r);
         withOracle(c.id, key, r);
