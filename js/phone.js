@@ -74,6 +74,7 @@
   /** The clips that say this alert. */
   function clipsFor(n) {
     if (n.kind === 'test') return ['test'];
+    if (n.kind === 'flood') return ['flood'];   // road flooded nearby (water sensor)
     const kind = /^fire/i.test(n.title) ? 'k-fire' : /^police/i.test(n.title) ? 'k-police' : 'k-ambulance';
     if (n.kind === 'passed') return [kind, 'passed'];
     if (/very close/i.test(n.title) || (n.eta ?? 99) < 45) return ['attention', kind, 'in-0'];
@@ -247,7 +248,7 @@
     player = player || new Audio();
     keepAlive();
     mediaSession(true);
-    ['attention', 'k-ambulance', 'k-fire', 'k-police', 'in-0', 'adv', 'passed', 'test'].forEach((c) => loadClip(c).catch(() => {}));
+    ['attention', 'k-ambulance', 'k-fire', 'k-police', 'in-0', 'adv', 'passed', 'test', 'flood'].forEach((c) => loadClip(c).catch(() => {}));
     if (!opts.noMaps) {
       // Chrome cannot START a sound once the page is in the background, only keep one
       // going: open Google Maps once the background sound is really playing (and still

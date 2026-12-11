@@ -105,6 +105,7 @@ LR.bus = (() => {
       vehicles.forEach((v, id) => { if (v.remote && !seen.has(id)) vehicles.delete(id); });
       liveCount = seen.size;
       (data.obstructions || []).forEach((o) => addObstruction(o));
+      syncFloods(data.obstructions || []);
       setOnline(true);
       emit();
     } catch { setOnline(false); }
@@ -231,6 +232,19 @@ LR.bus = (() => {
     if (t) post('obstruction', { token: t, ...o }).catch(() => {});
   }
   function onObstruction(fn) { obsListeners.push(fn); }
+  /** Flooded roads come from the water sensors: update the depth, and reopen roads once the water is gone. */
+  function syncFloods(list) {
+    const live = new Map(list.filter((o) => String(o.id).startsWith('FLOOD-')).map((o) => [o.id, o]));
+    let changed = null;
+    LR.data.obstructions = LR.data.obstructions.filter((o) => {
+      if (!String(o.id).startsWith('FLOOD-')) return true;
+      const n = live.get(o.id);
+      if (!n) { changed = o; return false; }
+      if (n.depth !== o.depth) { o.depth = n.depth; o.label = n.label; changed = o; }
+      return true;
+    });
+    if (changed) obsListeners.forEach((fn) => fn(changed));
+  }
 
   return { vehicles, publish, remove, onChange, startSimulation, setSpeed, shareObstruction, onObstruction, onStatus, online: () => online, liveCount: () => liveCount, post, API };
 })();

@@ -365,6 +365,7 @@ CREATE OR REPLACE PACKAGE BODY liferoute_live AS
       l_v := JSON_OBJECT_T();
       l_v.put('id', o.id); l_v.put('type', o.type); l_v.put('label', o.label);
       l_v.put('lat', o.lat); l_v.put('lng', o.lng); l_v.put('source', o.source);
+      IF o.depth_cm IS NOT NULL THEN l_v.put('depth', o.depth_cm); END IF;   -- water depth (cm), from a water sensor
       l_obs.append(l_v);
     END LOOP;
     l_out.put('ts', TO_CHAR(SYS_EXTRACT_UTC(SYSTIMESTAMP), 'YYYY-MM-DD"T"HH24:MI:SS"Z"'));

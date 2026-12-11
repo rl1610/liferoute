@@ -14,13 +14,16 @@ LR.emergency = (() => {
   // ---------- setup ----------
   function open(s) {
     session = s;
+    LR.routing.setVehicle(s.kind);   // how deep the water can be for this vehicle
     document.getElementById('e-unit').textContent = s.id;
     if (!map) {
       map = LR.ui.map('emap', true);
       layers = {
         cams: L.layerGroup().addTo(map), obs: L.layerGroup().addTo(map), units: L.layerGroup().addTo(map),
         alt: L.layerGroup().addTo(map), route: L.layerGroup().addTo(map), traffic: L.layerGroup().addTo(map), suggest: L.layerGroup().addTo(map), signals: L.layerGroup().addTo(map),
+        sensors: L.layerGroup().addTo(map),
       };
+      pollSensors(); setInterval(pollSensors, 5000);
       wire();
       // tap the map to set where the vehicle starts
       map.on('click', (e) => { if (!nav) setStart([e.latlng.lat, e.latlng.lng], 'the point you tapped'); });
@@ -159,7 +162,8 @@ LR.emergency = (() => {
     const ic = { accident: 'car-front', roadworks: 'construction', flooding: 'waves', debris: 'triangle-alert' };
     LR.data.obstructions.forEach((o) => {
       L.marker([o.lat, o.lng], { icon: divIcon('mk--obs', icon(ic[o.type] || 'triangle-alert'), 28) })
-        .bindPopup(`<b>Obstructed road</b><br>${esc(o.label)}<br><span style="color:#64748B">Source: ${esc(o.source)}</span>`)
+        .bindPopup(`<b>${o.type === 'flooding' ? 'Flooded road' : 'Obstructed road'}</b><br>${esc(o.label)}${o.type === 'flooding' && typeof o.depth === 'number'
+          ? `<br>${LR.routing.blocks(o) ? `<b style="color:#EF4444">Too deep for your vehicle</b> (limit ${LR.routing.WADE_CM[session?.kind] ?? 25} cm): re-routed` : `Your vehicle can drive through (limit ${LR.routing.WADE_CM[session?.kind] ?? 25} cm)`}` : ''}<br><span style="color:#64748B">Source: ${esc(o.source)}</span>`)
         .addTo(layers.obs);
     });
     paint();
@@ -358,6 +362,7 @@ LR.emergency = (() => {
       <div id="e-suggest"></div>
       ${trafficLegend()}
       <button class="button-secondary button-with-icon" id="e-jam">${icon('cctv')}Demo: camera sees a jam ahead</button>
+      <button class="button-secondary button-with-icon" id="e-flood">${icon('droplets')}Demo: water sensor floods the road ahead</button>
       <div class="button-row">
         <button class="button-secondary button-with-icon" id="e-report2">${icon('triangle-alert')}Report obstruction</button>
         <button class="button-primary button-danger button-with-icon" id="e-end" style="background:#EF4444;color:#fff">${icon('square')}End</button>
@@ -367,6 +372,8 @@ LR.emergency = (() => {
     renderSuggestion();
     document.getElementById('e-report2').onclick = () => reportObstruction(L.latLng(me));
     document.getElementById('e-jam').onclick = demoJamAhead;
+    document.getElementById('e-flood').onclick = demoFloodAhead;
+    floodBtnText();
   }
 
   function liveBadge() {
@@ -604,7 +611,7 @@ LR.emergency = (() => {
   async function checkReroute(newObstruction) {
     if (!nav) return;
     const rest = nav.route.line.slice(LR.geo.distToLine(me, nav.route.line).idx);
-    const blocked = LR.data.obstructions.some((o) => LR.geo.distToLine([o.lat, o.lng], rest).d < 45);
+    const blocked = LR.data.obstructions.some((o) => LR.routing.blocks(o) && LR.geo.distToLine([o.lat, o.lng], rest).d < 45);
     if (!blocked) return;
     try {
       const fresh = await LR.routing.plan(me, dest.p, { emergency: true });
@@ -630,6 +637,94 @@ LR.emergency = (() => {
     LR.ui.speak(`You have arrived at ${dest.name}.`);
     toast(`Arrived at ${dest.name}`);
     stopNav();
+  }
+
+  // ---------- water sensors (Wi-Fi, on flood-prone roads) ----------
+  let sensors = [];
+  const sensorMarks = new Map();
+  const warnedFlood = new Set();
+  const SENSOR_COL = { dry: '#22C55E', rising: '#F59E0B', flooded: '#2563EB', offline: '#64748B' };
+  async function pollSensors() {
+    if (!map || document.hidden) return;
+    try {
+      sensors = (await (await fetch(`${LR.bus.API}/sensors`, { cache: 'no-store' })).json()).sensors || [];
+    } catch { return; }
+    sensors.forEach((s) => {
+      const html = `<div class="mk-water" style="--c:${SENSOR_COL[s.state] || '#64748B'}">${icon('droplets')}<span class="num">${s.level == null ? '–' : Math.round(s.level)}</span></div>`;
+      let m = sensorMarks.get(s.id);
+      if (!m) {
+        m = L.marker([s.lat, s.lng], { icon: L.divIcon({ className: '', html, iconSize: [54, 28], iconAnchor: [27, 14] }), zIndexOffset: 500 }).addTo(layers.sensors);
+        m.bindPopup(() => sensorPopup(s.id), { minWidth: 240 });
+        m.on('popupopen', () => wireSensorPopup(s.id));
+        sensorMarks.set(s.id, m);
+      } else if (m.__html !== html) m.setIcon(L.divIcon({ className: '', html, iconSize: [54, 28], iconAnchor: [27, 14] }));
+      m.__html = html;
+      // a flood is predicted on the route ahead: warn the crew before the road closes
+      if (nav && s.flood_in != null && s.flood_in <= 15 && !warnedFlood.has(s.id)) {
+        const rest = nav.route.line.slice(LR.geo.distToLine(me, nav.route.line).idx);
+        if (LR.geo.distToLine([s.lat, s.lng], rest).d < 60) {
+          warnedFlood.add(s.id);
+          toast(`Flood predicted on your route at ${s.name} in about ${s.flood_in} min`);
+          LR.ui.speak(`Warning. The road at ${s.name.replace(/·/g, ',')} is likely to flood in about ${s.flood_in} minutes.`, true);
+        }
+      }
+    });
+    paint();
+  }
+  /** The next water sensor on the route ahead (within 60 m of it). */
+  function sensorAhead() {
+    if (!nav) return null;
+    const rest = nav.route.line.slice(LR.geo.distToLine(me, nav.route.line).idx);
+    return sensors.map((s) => ({ s, d: LR.geo.distToLine([s.lat, s.lng], rest) })).filter((x) => x.d.d < 60).sort((a, b) => a.d.idx - b.d.idx)[0]?.s || null;
+  }
+  let demoFlooded = null;   // sensor flooded by the demo button
+  function floodBtnText() {
+    const b = document.getElementById('e-flood');
+    if (b) { b.innerHTML = `${icon('droplets')}${demoFlooded ? 'Demo: the water goes down' : 'Demo: water sensor floods the road ahead'}`; paint(); }
+  }
+  /** Demo: the next water sensor on the route measures 30 cm of water (too deep for ambulances), or the water goes down again. */
+  async function demoFloodAhead() {
+    const s = demoFlooded ? sensors.find((x) => x.id === demoFlooded) : sensorAhead();
+    if (!s) { toast('No water sensor on the route ahead. Try a route along the M1 (e.g. to Victoria Hospital).'); return; }
+    if (!session?.token) { toast('Sign in with your vehicle PIN to use the simulator'); return; }
+    const level = demoFlooded ? 0 : 30;
+    try {
+      const res = await fetch(`${LR.bus.API}/sensor/simulate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: session.token, id: s.id, level_cm: level }) });
+      if (!res.ok) throw new Error(res.status);
+      demoFlooded = level ? s.id : null;
+      toast(level ? `Water sensor ${s.id} (${s.name}): 30 cm of water` : `Water sensor ${s.id}: road dry again`);
+      floodBtnText();
+      pollSensors();
+    } catch (e) { toast(`Could not reach the sensor service (${e.message})`); }
+  }
+  function sensorPopup(id) {
+    const s = sensors.find((x) => x.id === id) || {};
+    const state = { dry: 'Road dry', rising: 'Water rising', flooded: 'Flooded', offline: 'No signal' }[s.state] || s.state;
+    const trend = s.rise == null ? '' : `${s.rise > 0 ? '+' : ''}${s.rise} cm/min`;
+    return `<div class="sensor-pop"><b>${esc(s.name)}</b> <span class="mono" style="color:#64748B">${esc(s.id)}</span><br>
+      <span style="color:${SENSOR_COL[s.state]}">● ${esc(state)}</span> · <b class="num">${s.level == null ? '–' : s.level} cm</b> of water ${trend ? `· <span class="num">${trend}</span>` : ''}<br>
+      ${s.flood_in != null ? `<b style="color:#F59E0B">Too deep for ambulances in ~${s.flood_in} min</b><br>` : ''}
+      <span style="color:#64748B">${s.age == null ? 'No reading yet' : `Last reading ${s.age < 60 ? `${s.age} s` : `${Math.round(s.age / 60)} min`} ago`}${s.battery != null ? ` · battery ${s.battery}%` : ''}${s.simulated ? ' · simulated' : s.source ? ` · via ${esc(s.source)}` : ''}${s.device_status && !s.simulated ? ` · device: ${esc(s.device_status)}` : ''}</span>
+      <div class="sensor-sim"><label class="label-sm" for="sim-${esc(s.id)}">Demo: set the water level</label>
+        <div class="sensor-sim__row"><input type="range" id="sim-${esc(s.id)}" min="0" max="50" step="1" value="${Math.round(s.level || 0)}"><span class="num" id="sim-v-${esc(s.id)}">${Math.round(s.level || 0)} cm</span></div>
+        <button class="button-secondary" id="sim-b-${esc(s.id)}">Send reading</button></div></div>`;
+  }
+  function wireSensorPopup(id) {
+    const r = document.getElementById(`sim-${id}`), v = document.getElementById(`sim-v-${id}`), b = document.getElementById(`sim-b-${id}`);
+    if (!r || !b) return;
+    r.oninput = () => { v.textContent = `${r.value} cm`; };
+    b.onclick = async () => {
+      if (!session?.token) { toast('Sign in with your vehicle PIN to use the simulator'); return; }
+      b.disabled = true;
+      try {
+        const res = await fetch(`${LR.bus.API}/sensor/simulate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: session.token, id, level_cm: Number(r.value) }) });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.status);
+        toast(`${id}: ${r.value} cm of water`);
+        await pollSensors();
+        LR.bus.poll && LR.bus.poll();
+      } catch (e) { toast(`Could not send: ${e.message}`); }
+      b.disabled = false;
+    };
   }
 
   // ---------- obstructions ----------

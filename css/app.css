@@ -316,3 +316,12 @@ svg.lucide { width: 20px; height: 20px; flex: none; }
 .prod { padding: 12px 16px; }
 .prod ul { margin: 8px 0 8px 18px; display: grid; gap: 6px; }
 .prod p + ul, .prod summary + p { margin-top: 8px; }
+
+/* water sensors */
+.mk-water { display: inline-flex; gap: 3px; align-items: center; padding: 3px 8px 3px 5px; border-radius: 999px; background: var(--c); color: #fff; font: 700 12px var(--font); border: 2px solid #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, .35); white-space: nowrap; }
+.mk-water svg { width: 15px; height: 15px; }
+.sensor-pop { display: grid; gap: 4px; line-height: 1.45; }
+.sensor-sim { display: grid; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(100, 116, 139, .3); }
+.sensor-sim__row { display: flex; gap: 8px; align-items: center; }
+.sensor-sim__row input { flex: 1; }
+.sensor-sim .button-secondary { min-height: 40px; }

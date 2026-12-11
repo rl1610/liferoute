@@ -885,6 +885,28 @@ CREATE OR REPLACE PACKAGE BODY liferoute_phone AS
           COMMIT;
         END IF;
       END LOOP;
+
+      -- flooded roads nearby (Wi-Fi water sensors): warn the driver once per flood
+      FOR f IN (SELECT o.id, o.lat, o.lng, o.depth_cm, ws.name FROM lr_obs o LEFT JOIN lr_sensors ws ON o.id = 'FLOOD-' || ws.id
+                 WHERE o.type = 'flooding' AND o.depth_cm >= 15 AND o.created > SYSTIMESTAMP - INTERVAL '10' MINUTE) LOOP
+        d := dist(me, pt(f.lat, f.lng));
+        CONTINUE WHEN d > 1500;
+        BEGIN
+          SELECT * INTO prev FROM lr_push_state WHERE sub_id = s.id AND vehicle = f.id;
+        EXCEPTION WHEN NO_DATA_FOUND THEN prev.sub_id := NULL;
+        END;
+        IF prev.sub_id IS NULL THEN
+          note(s.id, f.id, 'flood', 'Road flooded ahead · ' || CASE WHEN d < 200 THEN 'here'
+                                                                  WHEN d < 1000 THEN TO_CHAR(ROUND(d / 100) * 100, 'FM9990') || ' m away'
+                                                                  ELSE TO_CHAR(ROUND(d / 1000, 1), 'FM90.0') || ' km away' END,
+               'Water ' || ROUND(f.depth_cm) || ' cm deep' || CASE WHEN f.name IS NOT NULL THEN ' at ' || f.name END
+               || '. Do not drive through it: take another route.', NULL, f.lat, f.lng);
+          INSERT INTO lr_push_state (sub_id, vehicle, milestone, last_eta, passed) VALUES (s.id, f.id, 0, 0, 1);
+        ELSE
+          UPDATE lr_push_state SET updated = SYSTIMESTAMP WHERE sub_id = s.id AND vehicle = f.id;
+        END IF;
+        COMMIT;
+      END LOOP;
     END LOOP;
     -- tidy up
     DELETE FROM lr_push_state WHERE updated < SYSTIMESTAMP - INTERVAL '1' HOUR;

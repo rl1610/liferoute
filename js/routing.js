@@ -51,6 +51,17 @@ LR.routing = (() => {
     return out.slice(0, 10);
   }
 
+  // Deepest water each vehicle can safely drive through (cm). Flooded roads come
+  // from the water sensors with their depth; a fire engine gets through deeper water.
+  const WADE_CM = { ambulance: 25, police: 25, fire: 45 };
+  let vehicleKind = 'ambulance';
+  function setVehicle(kind) { vehicleKind = kind || 'ambulance'; }
+  /** Does this obstruction block the current vehicle? */
+  function blocks(o) {
+    if (o.type === 'flooding' && typeof o.depth === 'number') return o.depth >= (WADE_CM[vehicleKind] ?? 25);
+    return true;
+  }
+
   /** Score a route with live congestion and obstructions. */
   function score(route, emergency) {
     let eta = 0, normal = 0;
@@ -65,7 +76,7 @@ LR.routing = (() => {
       const relief = level === 3 ? PRIORITY_RELIEF * 0.4 : PRIORITY_RELIEF;
       eta += emergency ? base * (1 + (factor - 1) * (1 - relief)) : base * factor;
     }
-    const blocked = LR.data.obstructions.filter((o) => LR.geo.distToLine([o.lat, o.lng], line).d < BLOCK_M);
+    const blocked = LR.data.obstructions.filter((o) => blocks(o) && LR.geo.distToLine([o.lat, o.lng], line).d < BLOCK_M);
     return {
       ...route,
       eta,                       // seconds, with live traffic (and priority for emergency vehicles)
@@ -119,5 +130,5 @@ LR.routing = (() => {
     return scored.slice(0, 4);
   }
 
-  return { plan, score, PRIORITY_RELIEF };
+  return { blocks, setVehicle, WADE_CM, plan, score, PRIORITY_RELIEF };
 })();
