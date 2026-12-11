@@ -59,6 +59,9 @@ DECLARE n PLS_INTEGER;
 BEGIN
   SELECT COUNT(*) INTO n FROM user_tab_columns WHERE table_name = 'LR_SENSORS' AND column_name = 'SOURCE';
   IF n = 0 THEN EXECUTE IMMEDIATE 'ALTER TABLE lr_sensors ADD (source VARCHAR2(20), status VARCHAR2(20))'; END IF;
+  -- a fire crew marked the flood as solved: no new flood from this sensor for a while, unless the water rises further
+  SELECT COUNT(*) INTO n FROM user_tab_columns WHERE table_name = 'LR_SENSORS' AND column_name = 'HOLD_UNTIL';
+  IF n = 0 THEN EXECUTE IMMEDIATE 'ALTER TABLE lr_sensors ADD (hold_until TIMESTAMP, hold_level NUMBER(6,1))'; END IF;
   SELECT COUNT(*) INTO n FROM user_tab_columns WHERE table_name = 'LR_OBS' AND column_name = 'DEPTH_CM';
   IF n = 0 THEN EXECUTE IMMEDIATE 'ALTER TABLE lr_obs ADD (depth_cm NUMBER(6,1))'; END IF;
 END;
@@ -142,6 +145,8 @@ CREATE OR REPLACE PACKAGE BODY liferoute_sensors AS
   BEGIN
     SELECT * INTO l_s FROM lr_sensors WHERE id = p_id FOR UPDATE;
     l_fl := CASE WHEN p_level >= c_car THEN 1 WHEN p_level < c_clear THEN 0 ELSE l_s.flooded END;
+    -- solved by a fire crew in the last 10 minutes: only a further rise (+5 cm) floods the road again
+    IF l_s.hold_until > SYSTIMESTAMP AND p_level < NVL(l_s.hold_level, 0) + 5 THEN l_fl := 0; END IF;
     UPDATE lr_sensors SET level_cm = p_level, battery = NVL(p_battery, battery), last_at = SYSTIMESTAMP,
                           flooded = l_fl, simulated = p_sim
      WHERE id = p_id;

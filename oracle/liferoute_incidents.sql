@@ -8,9 +8,11 @@
 -- has gone. The first fire crew to respond is assigned; the others see who.
 --
 --   GET  /ords/admin/liferoute/incidents?token=   (signed-in crews)
---        -> {"incidents":[{id,kind,title,place,lat,lng,depth,opened,age,status,unit,closed}]}
+--        -> {"incidents":[{id,obs,kind,title,place,lat,lng,depth,opened,age,status,unit,mine}]}
 --   POST /ords/admin/liferoute/incident/respond   {"token","id"}   (fire crews)
 --   POST /ords/admin/liferoute/incident/release   {"token","id"}
+--   POST /ords/admin/liferoute/incident/solve     {"token","id"}   (the fire crew cleared it: road open,
+--                                                                  drivers who were warned are told)
 --
 -- Each statement ends with a line containing only "/".
 -- =====================================================================
@@ -34,10 +36,18 @@ CREATE TABLE IF NOT EXISTS lr_incidents (
 CREATE INDEX IF NOT EXISTS lr_incidents_obs ON lr_incidents (obs_id, closed)
 /
 
+DECLARE n PLS_INTEGER;
+BEGIN
+  SELECT COUNT(*) INTO n FROM user_tab_columns WHERE table_name = 'LR_INCIDENTS' AND column_name = 'SOLVED_BY';
+  IF n = 0 THEN EXECUTE IMMEDIATE 'ALTER TABLE lr_incidents ADD (solved_by VARCHAR2(20))'; END IF;
+END;
+/
+
 CREATE OR REPLACE PACKAGE liferoute_incidents AUTHID DEFINER AS
   PROCEDURE list(p_token VARCHAR2);
   PROCEDURE respond(p_body BLOB);
   PROCEDURE release(p_body BLOB);
+  PROCEDURE solve(p_body BLOB);
   -- run every 5 s: incidents follow the flooded roads
   PROCEDURE sync;
 END liferoute_incidents;
@@ -95,7 +105,7 @@ CREATE OR REPLACE PACKAGE BODY liferoute_incidents AS
                 FROM lr_obs o LEFT JOIN lr_sensors ws ON o.id = 'FLOOD-' || ws.id
                WHERE o.type = 'flooding' AND o.created > SYSTIMESTAMP - INTERVAL '3' HOUR
                  AND NOT EXISTS (SELECT 1 FROM lr_incidents i WHERE i.obs_id = o.id AND i.closed IS NULL)) LOOP
-      l_place := NVL(o.sensor_name, 'Road at ' || TO_CHAR(o.lat, 'FM990.0000') || ', ' || TO_CHAR(o.lng, 'FM990.0000'));
+      l_place := NVL(o.sensor_name, CASE WHEN o.source LIKE 'Demo%' THEN 'Demo flooded road' ELSE 'Flooded road' END);   -- the crew screen adds the street name
       INSERT INTO lr_incidents (id, kind, obs_id, place, source, lat, lng, depth_cm)
       VALUES ('INC-' || TO_CHAR(SYSTIMESTAMP, 'DDHH24MISS') || '-' || SUBSTR(o.id, -6), 'flood', o.id, l_place, o.source, o.lat, o.lng, o.depth_cm);
     END LOOP;
@@ -124,7 +134,9 @@ CREATE OR REPLACE PACKAGE BODY liferoute_incidents AS
                ORDER BY i.opened DESC) LOOP
       l_i := JSON_OBJECT_T();
       l_i.put('id', r.id); l_i.put('kind', r.kind);
-      l_i.put('title', CASE WHEN r.closed IS NOT NULL THEN 'Flood cleared' ELSE 'Flooded road' END);
+      l_i.put('obs', r.obs_id);   -- the flooded road (obstruction) on the map
+      l_i.put('title', CASE WHEN r.solved_by IS NOT NULL THEN 'Flood solved' WHEN r.closed IS NOT NULL THEN 'Flood cleared' ELSE 'Flooded road' END);
+      IF r.solved_by IS NOT NULL THEN l_i.put('solved_by', r.solved_by); END IF;
       l_i.put('place', r.place); l_i.put('source', r.source);
       l_i.put('lat', r.lat); l_i.put('lng', r.lng); l_i.put('depth', r.depth_cm);
       l_i.put('opened', TO_CHAR(SYS_EXTRACT_UTC(CAST(r.opened AS TIMESTAMP WITH TIME ZONE)), 'YYYY-MM-DD"T"HH24:MI:SS"Z"'));
@@ -184,10 +196,44 @@ CREATE OR REPLACE PACKAGE BODY liferoute_incidents AS
   EXCEPTION WHEN OTHERS THEN ROLLBACK; send_error;
   END release;
 
+  /** The fire crew has cleared the flood: close it, reopen the road (the phones then tell the drivers). */
+  PROCEDURE solve(p_body BLOB) IS
+    l_in   JSON_OBJECT_T;
+    l_unit VARCHAR2(20);
+    l_tok  VARCHAR2(64);
+    l_id   VARCHAR2(40);
+    l_kind VARCHAR2(20);
+    l_obs  VARCHAR2(40);
+    l_who  VARCHAR2(20);
+  BEGIN
+    BEGIN l_in := JSON_OBJECT_T.parse(p_body); EXCEPTION WHEN OTHERS THEN fail(400, 'The request is not valid JSON.'); END;
+    l_tok := SUBSTR(l_in.get_string('token'), 1, 64);
+    l_id := SUBSTR(l_in.get_string('id'), 1, 40);
+    l_unit := unit_for(l_tok);
+    SELECT kind INTO l_kind FROM lr_units WHERE id = l_unit;
+    IF l_kind <> 'fire' THEN fail(403, 'Flood incidents are handled by the Fire and Rescue Service.'); END IF;
+    BEGIN
+      SELECT obs_id, unit_id INTO l_obs, l_who FROM lr_incidents WHERE id = l_id AND closed IS NULL;
+    EXCEPTION WHEN NO_DATA_FOUND THEN fail(404, 'This incident is already closed.');
+    END;
+    IF l_who IS NOT NULL AND l_who <> l_unit THEN fail(409, l_who || ' is responding: only that crew can mark it solved.'); END IF;
+    UPDATE lr_incidents SET closed = SYSTIMESTAMP, solved_by = l_unit, unit_id = l_unit WHERE id = l_id;
+    DELETE FROM lr_obs WHERE id = l_obs;
+    -- a sensor's flood: do not flood the road again straight away (unless the water rises further)
+    UPDATE lr_sensors SET flooded = 0, hold_until = SYSTIMESTAMP + INTERVAL '10' MINUTE, hold_level = level_cm
+     WHERE 'FLOOD-' || id = l_obs;
+    COMMIT;
+    send(200, '{"ok":true}');
+  EXCEPTION WHEN OTHERS THEN ROLLBACK; send_error;
+  END solve;
+
 END liferoute_incidents;
 /
 
 BEGIN
+  ORDS.DEFINE_TEMPLATE(p_module_name => 'liferoute.api', p_pattern => 'incident/solve');
+  ORDS.DEFINE_HANDLER(p_module_name => 'liferoute.api', p_pattern => 'incident/solve', p_method => 'POST',
+    p_source_type => ORDS.source_type_plsql, p_source => 'BEGIN liferoute_incidents.solve(:body); END;');
   ORDS.DEFINE_TEMPLATE(p_module_name => 'liferoute.api', p_pattern => 'incidents');
   ORDS.DEFINE_HANDLER(p_module_name => 'liferoute.api', p_pattern => 'incidents', p_method => 'GET',
     p_source_type => ORDS.source_type_plsql, p_source => 'BEGIN liferoute_incidents.list(:token); END;');

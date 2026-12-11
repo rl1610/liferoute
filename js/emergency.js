@@ -170,11 +170,39 @@ LR.emergency = (() => {
       const tag = flooded ? `Flooded${typeof o.depth === 'number' ? ` · ${Math.round(o.depth)} cm` : ''}` : 'Closed';
       const html = `<div class="mk-closed ${flooded ? 'mk-closed--flood' : ''}">${icon(ic[o.type] || 'triangle-alert')}<span>${tag}</span></div>`;
       L.marker([o.lat, o.lng], { icon: L.divIcon({ className: '', html, iconSize: [110, 30], iconAnchor: [15, 15] }), zIndexOffset: 400 })
-        .bindPopup(`<b>${o.type === 'flooding' ? 'Flooded road' : 'Obstructed road'}</b><br>${esc(o.label)}${o.type === 'flooding' && typeof o.depth === 'number'
-          ? `<br>${LR.routing.blocks(o) ? `<b style="color:#EF4444">Too deep for your vehicle</b> (limit ${LR.routing.WADE_CM[session?.kind] ?? 25} cm): re-routed` : `Your vehicle can drive through (limit ${LR.routing.WADE_CM[session?.kind] ?? 25} cm)`}` : ''}<br><span style="color:#64748B">Source: ${esc(o.source)}</span>`)
+        .bindPopup(() => obstructionPopup(o), { minWidth: 230 })
+        .on('popupopen', (e) => wireObstructionPopup(o, e.popup))
         .addTo(layers.obs);
     });
     paint();
+  }
+
+  /** Details of a closed or flooded road; fire crews can respond to a flood and go there from here. */
+  function obstructionPopup(o) {
+    const flooded = o.type === 'flooding';
+    const limit = LR.routing.WADE_CM[session?.kind] ?? 25;
+    let html = `<div class="obs-pop"><b>${flooded ? 'Flooded road' : 'Obstructed road'}</b><br>${esc(o.label)}`
+      + (flooded && typeof o.depth === 'number'
+        ? `<br>${LR.routing.blocks(o) ? `<b style="color:#EF4444">Too deep for your vehicle</b> (limit ${limit} cm): re-routed` : `Your vehicle can drive through (limit ${limit} cm)`}` : '')
+      + `<br><span style="color:#64748B">Source: ${esc(o.source)}</span>`;
+    if (flooded && session?.kind === 'fire') {
+      const inc = incList.find((i) => i.obs === o.id && i.status !== 'closed');
+      if (inc && inc.mine) html += `<div class="obs-pop__state">You are responding.</div><button class="button-primary" data-obs-go="nav">${icon('navigation')}Navigate there</button>`;
+      else if (inc && inc.status === 'assigned') html += `<div class="obs-pop__state"><b>${esc(inc.unit)}</b> is responding.</div><button class="button-secondary" data-obs-go="also">${icon('navigation')}Go there too</button>`;
+      else html += `<button class="button-primary" data-obs-go="respond">${icon('siren')}Respond and go there</button>`;
+    }
+    return `${html}</div>`;
+  }
+  function wireObstructionPopup(o, popup) {
+    paint();
+    const el = popup.getElement();
+    el?.querySelectorAll('[data-obs-go]').forEach((b) => b.onclick = async () => {
+      map.closePopup();
+      const inc = incList.find((i) => i.obs === o.id && i.status !== 'closed')
+        || { id: `obs:${o.id}`, place: (o.label.match(/\((.*)\)$/) || [])[1] || 'flooded road', depth: o.depth || 0, lat: o.lat, lng: o.lng };
+      if (b.dataset.obsGo === 'respond' && !String(inc.id).startsWith('obs:')) await incAction('respond', inc);
+      else await incAction('go', inc);
+    });
   }
 
   function drawUnits() {
@@ -668,11 +696,27 @@ LR.emergency = (() => {
   // ---------- flood incidents (Fire and Rescue Service) ----------
   const incSeen = new Set();       // incidents already announced
   let incShown = null, incList = [];
+  // street name for floods that are not at a named sensor (e.g. the phone demo flood)
+  const placeCache = {};
+  function placeOf(i) {
+    if (!/^(Demo flooded road|Flooded road)$/.test(i.place)) return i.place;
+    if (placeCache[i.id] === undefined) {
+      placeCache[i.id] = null;
+      fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&lat=${i.lat}&lon=${i.lng}`, { headers: { 'Accept-Language': 'en' } })
+        .then((r) => r.json()).then((r) => {
+          const a = r.address || {};
+          const road = a.road || r.name, town = a.town || a.city || a.village || a.suburb;
+          placeCache[i.id] = [road, town].filter(Boolean).join(', ') || null;
+          renderIncident();
+        }).catch(() => {});
+    }
+    return placeCache[i.id] ? `${placeCache[i.id]}${/^Demo/.test(i.place) ? ' (demo)' : ''}` : i.place;
+  }
   async function pollIncidents() {
     if (!map || !session || session.kind !== 'fire' || !session.token || document.hidden) return;
     try {
       const out = await (await fetch(`${LR.bus.API}/incidents?token=${encodeURIComponent(session.token)}`, { cache: 'no-store' })).json();
-      incList = out.incidents || [];
+      incList = (out.incidents || []).map((i) => ({ ...i, place: placeOf(i) }));
     } catch { return; }
     // new flood: alert the crew (voice + card)
     incList.filter((i) => i.status !== 'closed' && !incSeen.has(i.id)).forEach((i) => {
@@ -698,13 +742,13 @@ LR.emergency = (() => {
     const ago = i.age < 60 ? 'just now' : `${Math.round(i.age / 60)} min ago`;
     const more = open.length > 1 ? `<span class="inc-card__more">+${open.length - 1} more</span>` : '';
     let state, actions;
-    if (i.status === 'closed') { state = 'The water has gone: road open again.'; actions = `<button class="button-secondary" data-inc="hide">OK</button>`; }
-    else if (i.mine) { state = '<b>You are responding.</b>'; actions = `${nav && dest && dest.id === i.id ? '' : `<button class="button-primary" data-inc="go">${icon('navigation')}Navigate</button>`}<button class="button-secondary" data-inc="release">Release</button>`; }
+    if (i.status === 'closed') { state = i.solved_by ? `Solved by <b>${esc(i.solved_by)}</b>: road open again, drivers informed.` : 'The water has gone: road open again, drivers informed.'; actions = `<button class="button-secondary" data-inc="hide">OK</button>`; }
+    else if (i.mine) { state = '<b>You are responding.</b>'; actions = `${nav && dest && dest.id === i.id ? '' : `<button class="button-secondary" data-inc="go">${icon('navigation')}Navigate</button>`}<button class="button-primary" data-inc="solve">${icon('circle-check')}Mark as solved</button><button class="button-secondary" data-inc="release">Release</button>`; }
     else if (i.status === 'assigned') { state = `<b>${esc(i.unit)}</b> is responding.`; actions = `<button class="button-secondary" data-inc="show">${icon('map')}Show</button>`; }
     else { state = 'No fire crew responding yet.'; actions = `<button class="button-primary" data-inc="respond">${icon('siren')}Respond</button><button class="button-secondary" data-inc="show">${icon('map')}Show</button>`; }
     el.className = `inc-card ${i.status === 'closed' ? 'is-closed' : ''} ${nav ? 'with-nav' : ''}`;
-    el.innerHTML = `<div class="inc-card__icon">${icon('waves')}</div>
-      <div class="inc-card__text"><div class="inc-card__title">${i.status === 'closed' ? 'Flood cleared' : 'Flood alert'} · ${esc(i.place)} ${more}</div>
+    el.innerHTML = `<div class="inc-card__icon">${icon(i.status === 'closed' ? 'circle-check' : 'waves')}</div>
+      <div class="inc-card__text"><div class="inc-card__title">${i.status === 'closed' ? (i.solved_by ? 'Flood solved' : 'Flood cleared') : 'Flood alert'} · ${esc(i.place)} ${more}</div>
         <div class="inc-card__sub"><span class="num">${Math.round(i.depth)} cm</span> of water · ${esc(i.source || 'water sensor')} · ${ago}</div>
         <div class="inc-card__state">${state}</div>
         <div class="inc-card__actions">${actions}</div></div>`;
@@ -717,6 +761,18 @@ LR.emergency = (() => {
     if (what === 'show') { map.setView([i.lat, i.lng], 15); return; }
     if (what === 'hide') { incShown = null; document.getElementById('e-inc').hidden = true; return; }
     if (what === 'release') { await post('incident/release').catch(() => {}); toast('Incident released'); await pollIncidents(); return; }
+    if (what === 'solve') {
+      const res = await post('incident/solve').catch(() => null);
+      const out = res ? await res.json().catch(() => ({})) : {};
+      if (!res || !res.ok) { toast(out.error || 'Could not mark it as solved'); return; }
+      incSeen.add(`${i.id}:closed`);
+      if (nav && dest && dest.id === i.id) stopNav(true);
+      LR.ui.speak(`Flood at ${i.place.replace(/·/g, ',')} marked as solved. The road is open again and drivers are informed.`);
+      toast('Flood solved · road open · drivers informed');
+      incShown = i.id;
+      await pollIncidents();
+      return;
+    }
     if (what === 'respond') {
       const res = await post('incident/respond').catch(() => null);
       const out = res ? await res.json().catch(() => ({})) : {};

@@ -75,6 +75,7 @@
   function clipsFor(n) {
     if (n.kind === 'test') return ['test'];
     if (n.kind === 'flood') return ['flood'];   // road flooded nearby (water sensor)
+    if (n.kind === 'reopened') return ['reopened'];   // that flooded road is open again
     const kind = /^fire/i.test(n.title) ? 'k-fire' : /^police/i.test(n.title) ? 'k-police' : 'k-ambulance';
     if (n.kind === 'passed') return [kind, 'passed'];
     if (/very close/i.test(n.title) || (n.eta ?? 99) < 45) return ['attention', kind, 'in-0'];
@@ -248,7 +249,7 @@
     player = player || new Audio();
     keepAlive();
     mediaSession(true);
-    ['attention', 'k-ambulance', 'k-fire', 'k-police', 'in-0', 'adv', 'passed', 'test', 'flood'].forEach((c) => loadClip(c).catch(() => {}));
+    ['attention', 'k-ambulance', 'k-fire', 'k-police', 'in-0', 'adv', 'passed', 'test', 'flood', 'reopened'].forEach((c) => loadClip(c).catch(() => {}));
     if (!opts.noMaps) {
       // Chrome cannot START a sound once the page is in the background, only keep one
       // going: open Google Maps once the background sound is really playing (and still
@@ -614,8 +615,9 @@
     if (!note) { $('a-title').textContent = 'No alert right now'; $('a-body').textContent = 'You will be warned when an emergency vehicle is going to reach you.'; }
     else {
       $('a-title').textContent = note.title; $('a-body').textContent = note.body;
-      box.classList.toggle('is-passed', note.kind === 'passed');
-      box.classList.toggle('is-warning', note.kind !== 'passed' && !/very close/i.test(note.title));
+      const good = note.kind === 'passed' || note.kind === 'reopened';
+      box.classList.toggle('is-passed', good);
+      box.classList.toggle('is-warning', !good && !/very close/i.test(note.title));
     }
     // the emergency vehicle(s) near the alert, moving live
     try {

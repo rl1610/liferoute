@@ -878,6 +878,16 @@ CREATE OR REPLACE PACKAGE BODY liferoute_phone AS
           EXIT;
         END LOOP;
       END IF;
+      -- a flooded road this driver was warned about is open again (solved by a fire crew, or the water went down)
+      FOR st IN (SELECT ps.vehicle, ws.name FROM lr_push_state ps LEFT JOIN lr_sensors ws ON ps.vehicle = 'FLOOD-' || ws.id
+                  WHERE ps.sub_id = s.id AND ps.vehicle LIKE 'FLOOD-%'
+                    AND NOT EXISTS (SELECT 1 FROM lr_obs o WHERE o.id = ps.vehicle)) LOOP
+        note(s.id, st.vehicle, 'reopened', 'Road open again' || CASE WHEN st.name IS NOT NULL THEN ' · ' || st.name END,
+             'The flooded road' || CASE WHEN st.name IS NOT NULL THEN ' at ' || st.name END || ' has been cleared. You can use it again.',
+             NULL, NULL, NULL);
+        DELETE FROM lr_push_state WHERE sub_id = s.id AND vehicle = st.vehicle;
+        COMMIT;
+      END LOOP;
       CONTINUE WHEN NOT have;
 
       FOR v IN (SELECT l.unit_id, l.lat, l.lng, l.ahead, l.pace, l.jams, u.kind
