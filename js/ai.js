@@ -24,7 +24,7 @@ LR.ai = (() => {
   const vision = {};   // camera id -> { occ, count, blocked, oracle }
   const ORACLE_OCC = { free: 0.2, moderate: 0.5, heavy: 0.72, severe: 0.92 };
 
-  /** Combine the detector and Oracle AI into one occupancy value. */
+  /** Combine the vehicle detector and the vision AI into one occupancy value. */
   function visionOcc(r) {
     const det = r.score;
     const o = r.oracle && ORACLE_OCC[r.oracle.congestion];
@@ -74,9 +74,17 @@ LR.ai = (() => {
       // free-flow speed 60 km/h, falls as occupancy rises (Greenshields-style)
       s.speed = Math.max(4, 60 * (1 - s.occ ** 1.6));
       s.count = Math.round(8 + 42 * s.occ + Math.random() * 3); // vehicles per minute
-      // forecast: probability of congestion in the next 30 minutes
-      const nextPeak = demand((h + 0.5) % 24) - demand(h);
-      s.prob = sigmoid(-4.2 + 7.5 * s.occ + 35 * trend + 6 * nextPeak);
+      // forecast: probability of congestion in the next 30 minutes, predicted by the
+      // vision AI from the camera image and the time of day; until it answers, a small model
+      const ai = v && v.oracle && typeof v.oracle.forecast_probability === 'number' ? v.oracle : null;
+      s.aiForecast = !!ai;
+      s.forecast = ai ? ai.forecast : null;
+      s.forecastReason = ai ? ai.forecast_reason : null;
+      if (ai) s.prob = Math.max(0, Math.min(1, ai.forecast_probability / 100));
+      else {
+        const nextPeak = demand((h + 0.5) % 24) - demand(h);
+        s.prob = sigmoid(-4.2 + 7.5 * s.occ + 35 * trend + 6 * nextPeak);
+      }
       s.level = s.occ < 0.4 ? 0 : s.occ < 0.6 ? 1 : s.occ < 0.78 ? 2 : 3;
       // the obstruction detector flags stopped vehicles blocking lanes
       s.obstruction = (v && v.blocked) || LR.data.obstructions.some((o) => o.source && o.source.startsWith(c.id));

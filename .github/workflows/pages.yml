@@ -45,5 +45,8 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
+      # GitHub sometimes needs a moment before the uploaded site can be found
+      - name: Wait for the upload to register
+        run: sleep 20
       - id: deploy
         uses: actions/deploy-pages@v4

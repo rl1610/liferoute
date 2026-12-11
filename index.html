@@ -34,33 +34,39 @@
           </span>
           <i data-lucide="chevron-right" class="role__chev"></i>
         </button>
-        <div class="card role role--civilian role--ext">
+        <div class="card role role--civilian role--ext" id="civ-ext">
           <span class="role__icon"><i data-lucide="puzzle"></i></span>
           <span class="role__text">
             <span class="title-md">Civilian drivers · on Google Maps</span>
             <span class="body-md muted">No app: add the LifeRoute extension to Google Maps. When an emergency vehicle will use your route, Google Maps shows an alert with a radar of the vehicle approaching, and reads it out.</span>
           </span>
         </div>
-        <div class="ext-actions">
+        <div class="ext-actions" id="civ-ext-actions">
           <a class="button-primary button-with-icon button-blue" href="liferoute-google-maps-extension.zip" download>
             <i data-lucide="download"></i>Download extension</a>
-          <a class="button-secondary button-with-icon" href="https://www.google.com/maps/dir/Pailles,+Mauritius/Bagatelle+Mall+of+Mauritius/" target="_blank" rel="noopener"><i data-lucide="map"></i>Open Google Maps</a>
+          <a class="button-secondary button-with-icon" id="gm-open" href="https://www.google.com/maps/dir/?api=1&amp;travelmode=driving" target="_blank" rel="noopener"><i data-lucide="map"></i>Open Google Maps</a>
         </div>
-        <details class="demo how">
-          <summary class="label-lg">How to add it and try it</summary>
-          <ol class="body-md">
-            <li>Download the extension and unzip it.</li>
-            <li>Chrome: open <span class="mono">chrome://extensions</span> (Edge: <span class="mono">edge://extensions</span>), turn on <b>Developer mode</b>, click <b>Load unpacked</b> and choose the unzipped <span class="mono">liferoute-google-maps-extension</span> folder.</li>
-            <li><b>Ambulance</b> (any device): Emergency services → Sign in → <b>Victoria Hospital</b> → <b>Start Emergency Navigation</b>. It sets off from Port Louis down the M1.</li>
-            <li><b>Driver</b>: on Google Maps, get directions from <b>Pailles</b> to <b>Bagatelle Mall</b> (or press <b>Open Google Maps</b>). The extension warns that an emergency vehicle will use the route, shows it approaching on the radar, and counts it down as it gets close.</li>
-          </ol>
-        </details>
+        <a class="card card-interactive role role--civilian" id="civ-phone" href="phone.html" style="text-decoration:none;color:inherit">
+          <span class="role__icon"><i data-lucide="smartphone"></i></span>
+          <span class="role__text">
+            <span class="title-md" id="civ-phone-title">On an Android phone?</span>
+            <span class="body-md muted">Free spoken alerts, even with Chrome closed. No app to install.</span>
+          </span>
+          <i data-lucide="chevron-right" class="role__chev"></i>
+        </a>
       </div>
 
-      <div class="alert alert-info">
-        <i data-lucide="info"></i>
-        <p class="body-md">Prototype. Live positions go through the LifeRoute service on Oracle Cloud; camera footage is real road imagery analysed by AI; a few extra emergency units are simulated (marked as such); routes use real Mauritius roads.</p>
-      </div>
+      <details class="demo how prod">
+        <summary class="label-lg">In production: nothing for drivers to install or open</summary>
+        <p class="body-md">This prototype uses a LifeRoute web page on the phone. In service, drivers would need nothing at all: LifeRoute already knows each emergency vehicle's route and where it will meet traffic, and would send that through the channels every Android phone and Google Maps already have.</p>
+        <ul class="body-md">
+          <li><b>Cell Broadcast emergency alerts</b> (with Mauritius Telecom, Emtel and the authorities): phones near the vehicle's route get "Ambulance approaching on Royal Road: keep left and give way". They sound even with the screen locked and Google Maps closed, and Android can read them aloud. No app, no number, no sign-up.</li>
+          <li><b>Safe City traffic cameras</b> (with the Mauritius Police Force and Mauritius Telecom): LifeRoute's AI would read the Safe City road cameras (about 300 planned) instead of the sample footage in this prototype, so congestion and blocked roads on the emergency route are seen live and the vehicle is re-routed.</li>
+        <li><b>Waze for Cities</b> (Google's data-sharing programme for public agencies): LifeRoute reports the emergency route and lane closures as live incidents, so drivers using Waze see them in the app they already use.</li>
+        </ul>
+        <p class="body-md muted">These need an agreement with the police, the operators or Google, so they cannot be shown in a prototype. The LifeRoute phone page demonstrates the same alerts today.</p>
+      </details>
+
     </div>
   </section>
 
@@ -135,7 +141,7 @@
         <h2 class="title-md">Road cameras · AI traffic recognition</h2>
         <button class="button-icon" id="cam-close" aria-label="Close"><i data-lucide="x"></i></button>
       </div>
-      <p class="body-md muted">Two AIs read each camera image: a vehicle detector (COCO-SSD) counts and boxes the vehicles, and Oracle AI (Llama 4 Scout vision on OCI) rates the congestion and spots blocked roads. Heavy traffic on your route triggers a re-route. <span id="cam-hour"></span></p>
+      <p class="body-md muted">Two AIs read each camera image: a vehicle detector (COCO-SSD) counts and boxes the vehicles, and a vision AI rates the congestion, spots blocked roads and predicts the traffic in the next 30 minutes. Heavy traffic on your route triggers a re-route. <span id="cam-hour"></span></p>
       <div class="cam-list" id="cam-list"></div>
       <p class="body-md muted cam-credits">Footage: Wikimedia Commons photos by <a href="https://commons.wikimedia.org/wiki/File:Highway_traffic_jam,_suburbs_of_Port_Louis_-_panoramio.jpg" target="_blank" rel="noopener">pyraniton</a> (CC BY 3.0) · <a href="https://commons.wikimedia.org/wiki/File:St_Jean_road_Quatre_bones_2019-09-26.jpg" target="_blank" rel="noopener">Z thomas</a> (CC BY-SA 4.0) · <a href="https://commons.wikimedia.org/wiki/File:Candos_vacoas_road_Quatre_bornes_2019-09-26.jpg" target="_blank" rel="noopener">Z thomas</a> (CC BY-SA 4.0) · <a href="https://commons.wikimedia.org/wiki/File:Malaysia_Federal_Highway_Traffic_Jam.jpg" target="_blank" rel="noopener">Countryball mys123</a> (CC BY 4.0) · <a href="https://commons.wikimedia.org/wiki/File:Traffic_Jam_on_the_M62_-_geograph.org.uk_-_7390393.jpg" target="_blank" rel="noopener">Chris Heaton</a> (CC BY-SA 2.0) · <a href="https://commons.wikimedia.org/wiki/File:Light_traffic_on_the_M50_-_looking_NE_-_geograph.org.uk_-_912549.jpg" target="_blank" rel="noopener">Pauline Eccles</a> (CC BY-SA 2.0) · <a href="https://commons.wikimedia.org/wiki/File:Half-empty_motorway_-_geograph.org.uk_-_1140736.jpg" target="_blank" rel="noopener">Stephen Craven</a> (CC BY-SA 2.0).</p>
       <label class="demo-hour">

@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>LifeRoute alerts on your phone</title>
+  <meta name="description" content="Free spoken alerts on your Android phone when an emergency vehicle will reach you. No app to install.">
+  <meta name="theme-color" content="#F8FAFC">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/phone.css">
+</head>
+<body class="light">
+
+  <!-- ===================== Setup ===================== -->
+  <main class="ph" id="v-setup">
+    <header class="ph__head">
+      <span class="brand__mark" aria-hidden="true"><i data-lucide="route"></i></span>
+      <div class="ph__brand">
+        <h1 class="title-lg">LifeRoute</h1>
+        <p class="body-md muted">Emergency vehicle alerts</p>
+      </div>
+      <div class="ph__status" aria-live="polite">
+        <span class="st" id="st-alerts"><span class="st__dot"></span>Alerts off</span>
+        <span class="st" id="st-voice"><span class="st__dot"></span>Voice off</span>
+      </div>
+    </header>
+
+    <!-- 1. alerts -->
+    <section class="card ph__card" id="s1">
+      <div class="ph__cardhead"><span class="ph__ico"><i data-lucide="bell"></i></span><h2 class="title-md">Emergency alerts</h2></div>
+      <p class="body-md muted">Your phone rings and shows the alert when an emergency vehicle (ambulance, fire engine or police) is about to reach you, even with Chrome closed.</p>
+      <div id="s1-body"></div>
+    </section>
+
+    <!-- 2. drive -->
+    <section class="card ph__card ph__drive" id="s2">
+      <div class="ph__cardhead"><span class="ph__ico ph__ico--go"><i data-lucide="car-front"></i></span><h2 class="title-md">Driving?</h2></div>
+      <p class="body-md muted">Tap Start, then drive with Google Maps as usual. LifeRoute speaks every warning, even with the screen locked.</p>
+      <button class="ph__big" id="drive-btn" disabled><i data-lucide="volume-2"></i>Start voice alerts</button>
+      <p class="body-md ph__msg" id="drive-msg" aria-live="polite"></p>
+      <button class="button-secondary button-with-icon" id="go-maps" hidden><i data-lucide="map"></i>Open Google Maps</button>
+      <div class="ph__mini">
+        <button class="ph__chipbtn" id="play-voice"><i data-lucide="play"></i>Hear an example</button>
+        <button class="ph__chipbtn" id="test-btn" disabled><i data-lucide="bell-ring"></i>Send a test alert</button>
+      </div>
+      <p class="body-md muted" id="test-msg" aria-live="polite"></p>
+    </section>
+
+    <!-- demo -->
+    <section class="card ph__card ph__demo" id="s-demo">
+      <div class="ph__cardhead"><span class="ph__ico ph__ico--demo"><i data-lucide="siren"></i></span><h2 class="title-md">Demo emergency vehicle</h2></div>
+      <p class="body-md muted">For presentations: an emergency vehicle, picked at random (ambulance, fire engine or police car), drives to you on real roads, and your phone warns you until it has passed.</p>
+      <div class="ph__seg" id="demo-mins" role="group" aria-label="Minutes until the emergency vehicle reaches you">
+        <button type="button" data-s="120" aria-pressed="false">2 min</button>
+        <button type="button" data-s="180" aria-pressed="true">3 min</button>
+        <button type="button" data-s="300" aria-pressed="false">5 min</button>
+        <button type="button" data-s="600" aria-pressed="false">10 min</button>
+      </div>
+      <button class="button-primary button-with-icon ph__demobtn" id="demo-btn" disabled><i data-lucide="siren"></i>Send a demo emergency vehicle</button>
+      <p class="body-md ph__msg" id="demo-msg" aria-live="polite"></p>
+      <div class="button-row" id="demo-run" hidden>
+        <button class="button-secondary button-with-icon" id="demo-map"><i data-lucide="map"></i>Watch it on the map</button>
+        <button class="button-secondary button-with-icon" id="demo-stop"><i data-lucide="square"></i>Stop</button>
+      </div>
+    </section>
+
+    <!-- help -->
+    <details class="card ph__help">
+      <summary><i data-lucide="circle-help"></i><span class="label-lg">Help &amp; settings</span><i data-lucide="chevron-down" class="ph__chev"></i></summary>
+      <div class="ph__helpbody">
+        <div class="ph__tip"><i data-lucide="battery-warning"></i><p class="body-md">For alerts and the voice to work in the background: <b>Settings → Apps → Chrome → Battery → Unrestricted</b> (Xiaomi: <b>No restrictions</b> and allow <b>Autostart</b>). Keep the media volume up.</p></div>
+        <div class="ph__tip"><i data-lucide="map"></i><p class="body-md">Tapping an alert shows the emergency vehicle moving towards you on Google Maps.</p></div>
+        <div id="s1-off-box"></div>
+        <details class="how prod">
+          <summary class="label-lg">In production: nothing for drivers to install or open</summary>
+          <p class="body-md">This prototype uses a LifeRoute web page on the phone. In service, drivers would need nothing at all: LifeRoute already knows each emergency vehicle's route and where it will meet traffic, and would send that through the channels every Android phone and Google Maps already have.</p>
+          <ul class="body-md">
+            <li><b>Cell Broadcast emergency alerts</b> (with Mauritius Telecom, Emtel and the authorities): phones near the vehicle's route get "Ambulance approaching on Royal Road: keep left and give way". They sound even with the screen locked and Google Maps closed, and Android can read them aloud. No app, no number, no sign-up.</li>
+            <li><b>Safe City traffic cameras</b> (with the Mauritius Police Force and Mauritius Telecom): LifeRoute's AI would read the Safe City road cameras (about 300 planned) instead of the sample footage in this prototype, so congestion and blocked roads on the emergency route are seen live and the vehicle is re-routed.</li>
+            <li><b>Waze for Cities</b> (Google's data-sharing programme for public agencies): LifeRoute reports the emergency route and lane closures as live incidents, so drivers using Waze see them in the app they already use.</li>
+          </ul>
+          <p class="body-md muted">These need an agreement with the police, the operators or Google, so they cannot be shown in a prototype. The LifeRoute phone page demonstrates the same alerts today.</p>
+        </details>
+      </div>
+    </details>
+
+    <p class="body-md muted ph__foot">Prototype for the WFEO 2027 hackathon · <a href="./">LifeRoute home</a></p>
+  </main>
+
+  <!-- ===================== Live alert ===================== -->
+  <main class="ph-alert" id="v-alert" hidden>
+    <div class="map" id="amap"></div>
+    <div class="ev-alert is-warning" id="a-box">
+      <span class="ev-alert__icon"><i data-lucide="siren"></i></span>
+      <div><div class="title-md" id="a-title">Checking…</div><div class="body-md" id="a-body"></div></div>
+    </div>
+    <div class="sheet ph-alert__sheet">
+      <button class="button-primary button-with-icon" id="a-speak"><i data-lucide="volume-2"></i>Read it aloud</button>
+      <button class="button-secondary button-with-icon" id="a-back"><i data-lucide="arrow-left"></i>Back</button>
+    </div>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+  <script src="js/phone.js"></script>
+</body>
+</html>

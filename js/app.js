@@ -125,6 +125,15 @@ LR.app = (() => {
 
   // start where the link points (#emergency, #login)
   const first = location.hash.slice(1);
+  // phones: browser extensions do not run there, so the phone alerts come first
+  if (/Android|iPhone|iPad/i.test(navigator.userAgent)) {
+    const ph = document.getElementById('civ-phone'), ext = document.getElementById('civ-ext');
+    if (ph && ext) {
+      ext.before(ph);
+      document.getElementById('civ-phone-title').textContent = 'Civilian drivers · alerts on this phone';
+      ext.querySelector('.title-md').textContent = 'On a computer · Google Maps extension';
+    }
+  }
   go(screens[first] ? first : 'start');
 
   return { go };

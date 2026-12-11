@@ -13,8 +13,9 @@
 --   POST /ords/admin/liferoute/obstruction  {"token","type","label","lat","lng","source"}
 --   GET  /ords/admin/liferoute/live[?token=] -> {"ts","vehicles":[..],"obstructions":[..]}
 --
--- Privacy: without a crew token the live list has no police vehicles, no
--- destinations, no full routes and no unit IDs — only what a driver needs.
+-- Privacy: without a crew token the live list has no destinations, no full
+-- routes and no unit IDs — only what a driver needs (all emergency vehicles,
+-- police included, so drivers can give way to them).
 -- Each statement ends with a line containing only "/".
 -- =====================================================================
 
@@ -337,7 +338,6 @@ CREATE OR REPLACE PACKAGE BODY liferoute_live AS
                      ROUND((CAST(SYSTIMESTAMP AS DATE) - CAST(v.updated AS DATE)) * 86400) age
                 FROM lr_live v JOIN lr_units u ON u.id = REGEXP_SUBSTR(v.unit_id, '^[^#]+')
                WHERE v.updated > SYSTIMESTAMP - INTERVAL '20' SECOND) LOOP
-      CONTINUE WHEN NOT l_crew AND r.kind = 'police';
       l_v := JSON_OBJECT_T();
       l_p := JSON_ARRAY_T();
       l_p.append(r.lat); l_p.append(r.lng);

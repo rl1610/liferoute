@@ -147,7 +147,7 @@ LR.emergency = (() => {
       const lv = LR.ai.LEVELS[s.level];
       L.marker([c.lat, c.lng], { icon: divIcon('mk--cam', icon('cctv'), 26) })
         .on('add', (e) => { e.target.getElement().firstChild.style.background = lv.colour; })
-        .bindPopup(`<b>${esc(c.name)}</b><br>${lv.label} · <span class="num">${Math.round(s.speed)} km/h</span>${s.seen !== null && s.seen !== undefined ? `<br><span class="num">${s.seen}</span> vehicles in view` : ''}${s.oracle ? `<br>Oracle AI: ${esc(s.oracle.summary)}` : ''}<br>Congestion in 30 min: <b class="num">${Math.round(s.prob * 100)}%</b>`)
+        .bindPopup(`<b>${esc(c.name)}</b><br>${lv.label} · <span class="num">${Math.round(s.speed)} km/h</span>${s.seen !== null && s.seen !== undefined ? `<br><span class="num">${s.seen}</span> vehicles in view` : ''}<br>Congestion in 30 min: <b class="num">${Math.round(s.prob * 100)}%</b>`)
         .addTo(layers.cams);
     });
     paint();
@@ -482,7 +482,7 @@ LR.emergency = (() => {
     let best = null;
     for (const { c } of cands) {
       const prev = LR.vision.results[c.id];
-      LR.ai.setVision(c.id, { score: 1, count: 30, oracle: { congestion: 'severe' } });   // what-if only
+      LR.ai.setVision(c.id, { score: 1, count: 30, oracle: { congestion: 'severe', forecast: 'severe', forecast_probability: 95 } });   // what-if only
       try {
         const fr = await LR.routing.plan(me, dest.p, { emergency: true, around: [c.lat, c.lng] });
         const avoids = (r) => LR.geo.distToLine([c.lat, c.lng], r.line).d > CAM_NEAR;
@@ -649,7 +649,7 @@ LR.emergency = (() => {
     document.getElementById('cam-hour').textContent =
       `Time ${String(Math.floor(h)).padStart(2, '0')}:${h % 1 ? '30' : '00'} (${LR.vision.isPeak(h) ? 'peak' : 'off-peak'} footage). `
       + (vs === 'loading' ? 'Loading the vehicle detector…' : vs === 'failed' ? 'The vehicle detector could not load.' : '')
-      + (os === 'working' ? ' Asking Oracle AI…' : os === 'failed' ? ' Oracle AI is unreachable; using the detector only.' : '');
+      + (os === 'working' ? ' Asking the traffic AI…' : os === 'failed' ? ' The traffic AI is unreachable; using the detector only.' : '');
     const list = document.getElementById('cam-list');
     if (list.children.length !== LR.data.cameras.length) {
       const opts = `<option value="auto">Auto (time of day)</option>${Object.entries(LR.vision.LIB).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}<option value="upload">Upload photo or video…</option>`;
@@ -694,9 +694,7 @@ LR.emergency = (() => {
       f('bar').style.width = `${pc}%`; f('bar').style.background = pc > 70 ? '#EF4444' : pc > 40 ? '#F59E0B' : '#22C55E';
       const o = r && r.oracle;
       f('ai').innerHTML = !r ? '<span class="muted">Analysing footage…</span>'
-        : `<span class="muted">${esc(r.label || '')}</span><br>`
-          + (o ? `<b>Oracle AI:</b> ${esc(o.congestion)}${o.blocked ? `, road blocked (${esc(o.obstruction)})` : ''}. ${esc(o.summary)}`
-               : '<span class="muted">Oracle AI verdict pending…</span>');
+        : `<span class="muted">${esc(r.label || '')}</span>${o && o.blocked ? `<br><b style="color:#EF4444">Road blocked</b> (${esc(o.obstruction)})` : ''}`;
       const pick = f('pick');
       if (document.activeElement !== pick) pick.value = LR.vision.choice(c.id);
       if (r && drawn[c.id] !== r.key) { drawn[c.id] = r.key; LR.vision.draw(f('shot'), r); }
