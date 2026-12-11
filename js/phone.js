@@ -224,13 +224,13 @@
     status();
   }
   /** Opens the Google Maps app (the driver chooses their trip there) without closing this page: it must keep running to speak. */
-  function openMaps() {
-    const https = 'https://www.google.com/maps/dir/?api=1&travelmode=driving';
+  function openMaps(query = 'api=1&travelmode=driving') {
+    const https = `https://www.google.com/maps/dir/?${query}`;
     if (/Android/i.test(navigator.userAgent)) {
-      location.href = `intent://www.google.com/maps/dir/?api=1&travelmode=driving#Intent;scheme=https;package=com.google.android.apps.maps;S.browser_fallback_url=${encodeURIComponent(https)};end`;
+      location.href = `intent://www.google.com/maps/dir/?${query}#Intent;scheme=https;package=com.google.android.apps.maps;S.browser_fallback_url=${encodeURIComponent(https)};end`;
     } else window.open(https, '_blank', 'noopener');
   }
-  $('go-maps').onclick = openMaps;
+  $('go-maps').onclick = () => openMaps();
   function mediaSession(on) {
     if (!('mediaSession' in navigator)) return;
     navigator.mediaSession.metadata = on ? new MediaMetadata({
@@ -346,6 +346,8 @@
         if ((away && dd < 200) || run > 1200) { cut = i; break; }
       }
       const line = full.slice(0, cut);
+      // a flooded road (flood demo) is too deep: pick another way in
+      if (flood && line.some((q) => metres(q, flood.at) < 60)) continue;
       const step = Math.max(1, Math.ceil(line.length / 900));
       const thin = line.filter((_, i) => i % step === 0 || i === line.length - 1);
       return { line: thin, here };
@@ -392,6 +394,79 @@
     endDemo('Demo stopped.');
   };
   $('demo-map').onclick = () => { location.hash = '#alert'; };
+
+  // ---------------------------------------------------------------- demo: a flooded road on my way
+  let flood = null, floodT = null;   // { at, blocked, detour, dest, via, extra }
+  const nearLine = (line, p) => line.reduce((m, q) => Math.min(m, metres(q, p)), Infinity);
+  const bearingTo = (a, b) => (Math.atan2((b[1] - a[1]) * Math.cos(a[0] * Math.PI / 180), b[0] - a[0]) * 180) / Math.PI;
+  async function osrm(pts, alternatives) {
+    const d = await (await fetch(`https://router.project-osrm.org/route/v1/driving/${pts.map((p) => `${p[1]},${p[0]}`).join(';')}?overview=full&geometries=geojson${alternatives ? '&alternatives=3' : ''}`)).json();
+    if (d.code !== 'Ok') throw new Error('no route');
+    return d.routes.map((r) => ({ line: r.geometry.coordinates.map(([x, y]) => [y, x]), dist: r.distance, dur: r.duration }));
+  }
+  /** A road the driver could be taking from here, a flood a few hundred metres along it, and a diversion around the flood. */
+  async function floodScenario(P) {
+    const b0 = Math.floor(Math.random() * 8) * 45;
+    for (let k = 0; k < 8; k++) {
+      const dest = offset(P, 2200, (b0 + k * 45) % 360);
+      let way;
+      try { [way] = await osrm([P, dest]); } catch { continue; }
+      if (way.dist < 1200 || way.dist > 5000) continue;
+      // the flood: 45 % of the way, between 400 m and 1.3 km ahead (close enough to be warned)
+      const want = Math.max(400, Math.min(1300, way.dist * 0.45));
+      let run = 0, at = null;
+      for (let i = 1; i < way.line.length && !at; i++) { run += metres(way.line[i - 1], way.line[i]); if (run >= want) at = way.line[i]; }
+      if (!at) continue;
+      // the diversion: another route that stays away from the water
+      let detour = null, via = null;
+      try { detour = (await osrm([P, dest], true)).find((r) => nearLine(r.line, at) > 80) || null; } catch { /* try a way point */ }
+      for (const side of [90, -90]) {
+        for (const off of [400, 700]) {
+          if (detour) break;
+          const w = offset(at, off, bearingTo(P, at) + side);
+          try { const [r] = await osrm([P, w, dest]); if (nearLine(r.line, at) > 80 && r.dist < way.dist * 3) { detour = r; via = w; } } catch { /* next */ }
+        }
+      }
+      if (!detour) continue;
+      via = via || detour.line[Math.floor(detour.line.length / 2)];
+      return { at, blocked: way.line, detour: detour.line, dest, via, extra: Math.max(0, Math.round((detour.dur - way.dur) / 60)) };
+    }
+    throw new Error('Could not find a road with a diversion around you. Try again.');
+  }
+  function endFlood(text) {
+    clearTimeout(floodT); flood = null;
+    $('flood-run').hidden = true; $('a-detour').hidden = true;
+    if (text) $('demo-msg').textContent = text;
+  }
+  $('flood-btn').onclick = async () => {
+    if (!voiceOn) startDriving({ noMaps: true });     // inside the tap, so the voice is allowed to play
+    $('flood-btn').disabled = true;
+    $('demo-msg').textContent = 'Finding a road on your way…';
+    try {
+      const P = lastFix || await whereAmI();
+      const sc = await floodScenario(P);
+      await api('phone/flood', { ...auth(), at: sc.at });
+      flood = sc; lastSaid = '';
+      clearTimeout(floodT); floodT = setTimeout(() => endFlood('Flood demo finished.'), 15 * 60 * 1000);
+      $('flood-run').hidden = false;
+      $('demo-msg').innerHTML = `<span class="ph__live">Road flooded ${Math.round(metres(P, sc.at) / 100) * 100} m ahead on your way</span>You will be warned in a few seconds, with a diversion (${sc.extra ? `about ${sc.extra} min longer` : 'about the same time'}).`;
+      toast('A road on your way is now flooded');
+    } catch (e) {
+      $('demo-msg').textContent = e.message || 'Could not start the flood demo.';
+      if (e.status === 401) turnOff();
+    }
+    $('flood-btn').disabled = !me;
+  };
+  $('flood-stop').onclick = async () => {
+    try { await api('phone/unflood', auth()); } catch { /* it ends by itself */ }
+    endFlood('Flood demo ended: the road is open again.');
+  };
+  $('flood-map').onclick = () => { location.hash = '#alert'; };
+  $('a-detour').onclick = () => {
+    if (!flood) return;
+    const ll = (p) => `${p[0].toFixed(6)},${p[1].toFixed(6)}`;
+    openMaps(`api=1&destination=${ll(flood.dest)}&waypoints=${ll(flood.via)}&travelmode=driving`);
+  };
 
   // ---------------------------------------------------------------- live alert view (opened from a notification)
   // Shown on Google Maps (key restricted to this website; at most 300 map loads a day).
@@ -464,6 +539,12 @@
         const d = document.createElement('div'); d.className = 'mk-me';
         mark('me', pos, d);
       },
+      point(id, pos, html) {
+        if (!pos) { if (marks[id]) { marks[id].map = null; delete marks[id]; } return; }
+        if (marks[id]) { marks[id].position = ll(pos); return; }
+        const d = document.createElement('div'); d.innerHTML = html;
+        mark(id, pos, d.firstElementChild);
+      },
       fit(pts) {
         if (!pts.length) return;
         const bb = new google.maps.LatLngBounds();
@@ -501,6 +582,10 @@
         list.forEach((v) => mark('ev' + v.id, v.p, evIcon(v.kind).outerHTML));
       },
       me(pos) { if (pos) mark('me', pos, '<div class="mk-me"></div>'); },
+      point(id, pos, html) {
+        if (!pos) { if (marks[id]) { map.removeLayer(marks[id]); delete marks[id]; } return; }
+        mark(id, pos, html);
+      },
       fit(pts) { map.invalidateSize(); if (pts.length) map.fitBounds(L.latLngBounds(pts).pad(0.15), { paddingTopLeft: [0, 110], paddingBottomRight: [0, 150], maxZoom: 16 }); },
     };
   }
@@ -542,6 +627,11 @@
       if (mine.length) near = mine;
       const lines = trips.map((t) => [t.line, { color: '#2563EB', weight: 5 }]);
       if (demo) lines.push([demo.line, { color: '#94A3B8', weight: 3, opacity: 0.6 }]);
+      // flooded road: the way that is closed (red) and the diversion (green)
+      if (flood) {
+        lines.push([flood.blocked, { color: '#DC2626', weight: 6, opacity: 0.45 }]);
+        lines.push([flood.detour, { color: '#16A34A', weight: 7, opacity: 0.9 }]);
+      }
       near.forEach((v) => {
         if (!v.ahead) return;
         lines.push([v.ahead, { color: '#EF4444', dash: true }]);
@@ -554,9 +644,13 @@
       view.lines(lines);
       view.vehicles(near);
       view.me(demo ? demo.here : lastFix);
+      const floodAt = flood ? flood.at : note && note.kind === 'flood' && note.lat ? [note.lat, note.lng] : null;
+      view.point('flood', floodAt, `<div class="mk-flood">${lucide.createElement(lucide.icons.Waves).outerHTML}</div>`);
+      $('a-detour').hidden = !flood;
       const mePos = demo ? demo.here : lastFix;
       if (first) {
-        const pts = demo ? [...demo.line, ...near.map((v) => v.p)] : [...near.map((v) => v.p), ...(lastFix ? [lastFix] : []), ...trips.flatMap((t) => t.line)];
+        const pts = flood ? [...flood.blocked, ...flood.detour, ...near.map((v) => v.p)]
+          : demo ? [...demo.line, ...near.map((v) => v.p)] : [...near.map((v) => v.p), ...(lastFix ? [lastFix] : []), ...(floodAt ? [floodAt] : []), ...trips.flatMap((t) => t.line)];
         view.fit(pts);
         refreshAlert.n = 0;
       } else if (!view.userMoved && near.length && mePos && ++refreshAlert.n % 4 === 0) {
@@ -573,7 +667,7 @@
   function render() {
     renderStep1();
     const on = !!me;
-    ['test-btn', 'drive-btn', 'demo-btn'].forEach((id) => { $(id).disabled = !on; });
+    ['test-btn', 'drive-btn', 'demo-btn', 'flood-btn'].forEach((id) => { $(id).disabled = !on; });
     status();
   }
   render();

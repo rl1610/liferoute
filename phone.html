@@ -55,7 +55,7 @@
     <!-- demo -->
     <section class="card ph__card ph__demo" id="s-demo">
       <div class="ph__cardhead"><span class="ph__ico ph__ico--demo"><i data-lucide="siren"></i></span><h2 class="title-md">Demo emergency vehicle</h2></div>
-      <p class="body-md muted">For presentations: an emergency vehicle, picked at random (ambulance, fire engine or police car), drives to you on real roads, and your phone warns you until it has passed.</p>
+      <p class="body-md muted">For presentations: an emergency vehicle, picked at random (ambulance, fire engine or police car), drives to you on real roads and your phone warns you until it has passed. Or flood a road on your way: your phone warns you and shows the diversion.</p>
       <div class="ph__seg" id="demo-mins" role="group" aria-label="Minutes until the emergency vehicle reaches you">
         <button type="button" data-s="120" aria-pressed="false">2 min</button>
         <button type="button" data-s="180" aria-pressed="true">3 min</button>
@@ -63,10 +63,15 @@
         <button type="button" data-s="600" aria-pressed="false">10 min</button>
       </div>
       <button class="button-primary button-with-icon ph__demobtn" id="demo-btn" disabled><i data-lucide="siren"></i>Send a demo emergency vehicle</button>
+      <button class="button-secondary button-with-icon ph__floodbtn" id="flood-btn" disabled><i data-lucide="waves"></i>Flooded road on my way</button>
       <p class="body-md ph__msg" id="demo-msg" aria-live="polite"></p>
       <div class="button-row" id="demo-run" hidden>
         <button class="button-secondary button-with-icon" id="demo-map"><i data-lucide="map"></i>Watch it on the map</button>
         <button class="button-secondary button-with-icon" id="demo-stop"><i data-lucide="square"></i>Stop</button>
+      </div>
+      <div class="button-row" id="flood-run" hidden>
+        <button class="button-secondary button-with-icon" id="flood-map"><i data-lucide="map"></i>See the diversion</button>
+        <button class="button-secondary button-with-icon" id="flood-stop"><i data-lucide="square"></i>End flood</button>
       </div>
     </section>
 
@@ -101,6 +106,7 @@
       <div><div class="title-md" id="a-title">Checking…</div><div class="body-md" id="a-body"></div></div>
     </div>
     <div class="sheet ph-alert__sheet">
+      <button class="button-primary button-with-icon" id="a-detour" hidden><i data-lucide="navigation"></i>Take the diversion in Google Maps</button>
       <button class="button-primary button-with-icon" id="a-speak"><i data-lucide="volume-2"></i>Read it aloud</button>
       <button class="button-secondary button-with-icon" id="a-back"><i data-lucide="arrow-left"></i>Back</button>
     </div>

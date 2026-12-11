@@ -32,6 +32,8 @@
 --   POST /ords/admin/liferoute/phone/unsubscribe {id, secret}
 --   POST /ords/admin/liferoute/phone/demo        {id, secret, line, here, seconds} -> {eta, speed, distance}
 --   POST /ords/admin/liferoute/phone/undemo      {id, secret}
+--   POST /ords/admin/liferoute/phone/flood       {id, secret, at:[lat,lng]}   (demo: a flooded road on the driver's way)
+--   POST /ords/admin/liferoute/phone/unflood     {id, secret}
 --
 -- Each statement ends with a line containing only "/".
 -- =====================================================================
@@ -144,6 +146,8 @@ CREATE OR REPLACE PACKAGE liferoute_phone AUTHID DEFINER AS
   PROCEDURE unsubscribe(p_body BLOB);
   PROCEDURE demo_start(p_body BLOB);
   PROCEDURE demo_stop(p_body BLOB);
+  PROCEDURE flood_start(p_body BLOB);
+  PROCEDURE flood_stop(p_body BLOB);
   -- run every 10 s by the scheduler
   PROCEDURE dispatch;
   -- run every 2 s: moves the demo ambulances
@@ -655,6 +659,43 @@ CREATE OR REPLACE PACKAGE BODY liferoute_phone AS
   EXCEPTION WHEN OTHERS THEN ROLLBACK; send_error;
   END demo_stop;
 
+  /**
+   * Demo: a flooded road (30 cm of water) on the driver's way, at {at:[lat,lng]}.
+   * Like a water sensor's flood: crews are re-routed and the dispatcher warns the driver.
+   */
+  PROCEDURE flood_start(p_body BLOB) IS
+    l_in  JSON_OBJECT_T := body_json(p_body);
+    l_sub VARCHAR2(32);
+    l_at  JSON_ARRAY_T;
+    l_lat NUMBER; l_lng NUMBER;
+    l_oid VARCHAR2(40);
+  BEGIN
+    l_sub := auth(l_in);
+    l_at := l_in.get_array('at');
+    IF l_at IS NULL THEN fail(400, 'Flood position missing.'); END IF;
+    l_lat := ROUND(l_at.get_number(0), 6); l_lng := ROUND(l_at.get_number(1), 6);
+    IF l_lat NOT BETWEEN -21 AND -19.5 OR l_lng NOT BETWEEN 57 AND 58 THEN fail(400, 'The demo works in Mauritius only.'); END IF;
+    l_oid := 'FLOOD-DEMO-' || SUBSTR(l_sub, 1, 8);
+    DELETE FROM lr_push_state WHERE sub_id = l_sub AND vehicle = l_oid;    -- warn again for a new demo
+    MERGE INTO lr_obs o USING (SELECT l_oid id FROM dual) x ON (o.id = x.id)
+     WHEN MATCHED THEN UPDATE SET lat = l_lat, lng = l_lng, depth_cm = 30, created = SYSTIMESTAMP
+     WHEN NOT MATCHED THEN INSERT (id, type, label, lat, lng, source, depth_cm)
+                           VALUES (l_oid, 'flooding', 'Flooded road · 30 cm of water (demo)', l_lat, l_lng, 'Demo flood', 30);
+    COMMIT;
+    send(200, '{"ok":true}');
+  EXCEPTION WHEN OTHERS THEN ROLLBACK; send_error;
+  END flood_start;
+
+  PROCEDURE flood_stop(p_body BLOB) IS
+    l_sub VARCHAR2(32);
+  BEGIN
+    l_sub := auth(body_json(p_body));
+    DELETE FROM lr_obs WHERE id = 'FLOOD-DEMO-' || SUBSTR(l_sub, 1, 8);
+    COMMIT;
+    send(200, '{"ok":true}');
+  EXCEPTION WHEN OTHERS THEN ROLLBACK; send_error;
+  END flood_stop;
+
   /** Moves every demo ambulance to where it is now and publishes it like a real crew would. */
   PROCEDURE drive IS
     l_ln  line_t; l_c num_t;
@@ -666,8 +707,9 @@ CREATE OR REPLACE PACKAGE BODY liferoute_phone AS
     l_ahc CLOB;
     l_unit VARCHAR2(30); l_line CLOB; l_speed NUMBER; l_lat NUMBER; l_lng NUMBER; l_eta NUMBER;
   BEGIN
-    -- demo ambulances whose demo ended
+    -- demo ambulances whose demo ended; demo floods after 15 minutes
     DELETE FROM lr_live WHERE unit_id LIKE '%-DEMO#%' AND unit_id NOT IN (SELECT unit_id FROM lr_demo);
+    DELETE FROM lr_obs WHERE id LIKE 'FLOOD-DEMO-%' AND created < SYSTIMESTAMP - INTERVAL '15' MINUTE;
     FOR dm IN (SELECT d.*, EXTRACT(DAY FROM (SYSTIMESTAMP - d.started)) * 86400 + EXTRACT(HOUR FROM (SYSTIMESTAMP - d.started)) * 3600
                           + EXTRACT(MINUTE FROM (SYSTIMESTAMP - d.started)) * 60 + EXTRACT(SECOND FROM (SYSTIMESTAMP - d.started)) secs
                  FROM lr_demo d) LOOP
@@ -929,6 +971,8 @@ BEGIN
             SELECT 'test', 'test' FROM dual UNION ALL
             SELECT 'unsubscribe', 'unsubscribe' FROM dual UNION ALL
             SELECT 'demo', 'demo_start' FROM dual UNION ALL
+            SELECT 'flood', 'flood_start' FROM dual UNION ALL
+            SELECT 'unflood', 'flood_stop' FROM dual UNION ALL
             SELECT 'now', 'now_start' FROM dual UNION ALL
             SELECT 'endnow', 'now_end' FROM dual UNION ALL
             SELECT 'undemo', 'demo_stop' FROM dual) LOOP
