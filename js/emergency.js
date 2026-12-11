@@ -24,6 +24,7 @@ LR.emergency = (() => {
         sensors: L.layerGroup().addTo(map),
       };
       pollSensors(); setInterval(pollSensors, 5000);
+      setInterval(pollIncidents, 5000);
       wire();
       // tap the map to set where the vehicle starts
       map.on('click', (e) => { if (!nav) setStart([e.latlng.lat, e.latlng.lng], 'the point you tapped'); });
@@ -39,6 +40,8 @@ LR.emergency = (() => {
     const unit = LR.data.fleet.find((v) => v.id === s.id);
     me = unit.start.slice();
     drawCameras(); drawObstructions(); drawMe();
+    incSeen.clear(); incShown = null; document.getElementById('e-inc').hidden = true;
+    if (s.kind === 'fire') pollIncidents();   // flood incidents are for the Fire and Rescue Service
     map.setView(me, 13);
     showPick();
     setTimeout(() => map.invalidateSize(), 50);
@@ -662,6 +665,72 @@ LR.emergency = (() => {
     });
     paint();
   }
+  // ---------- flood incidents (Fire and Rescue Service) ----------
+  const incSeen = new Set();       // incidents already announced
+  let incShown = null, incList = [];
+  async function pollIncidents() {
+    if (!map || !session || session.kind !== 'fire' || !session.token || document.hidden) return;
+    try {
+      const out = await (await fetch(`${LR.bus.API}/incidents?token=${encodeURIComponent(session.token)}`, { cache: 'no-store' })).json();
+      incList = out.incidents || [];
+    } catch { return; }
+    // new flood: alert the crew (voice + card)
+    incList.filter((i) => i.status !== 'closed' && !incSeen.has(i.id)).forEach((i) => {
+      incSeen.add(i.id);
+      LR.ui.speak(`Flood alert. ${i.place.replace(/·/g, ',')}: ${Math.round(i.depth)} centimetres of water. Fire and Rescue, please respond.`, true);
+      toast(`Flood alert · ${i.place}`);
+    });
+    // a flood we announced has cleared
+    incList.filter((i) => i.status === 'closed' && incSeen.has(i.id) && !incSeen.has(`${i.id}:closed`)).forEach((i) => {
+      incSeen.add(`${i.id}:closed`);
+      LR.ui.speak(`The flood at ${i.place.replace(/·/g, ',')} has cleared.`);
+      toast(`Flood cleared · ${i.place}`);
+    });
+    renderIncident();
+  }
+  function renderIncident() {
+    const el = document.getElementById('e-inc');
+    const open = incList.filter((i) => i.status !== 'closed');
+    const i = open.find((x) => x.mine) || open.find((x) => x.status === 'open') || open[0]
+      || incList.find((x) => x.status === 'closed' && x.id === incShown);
+    if (!i || (nav && i.mine && dest && dest.id === i.id)) { el.hidden = true; incShown = i ? i.id : null; return; }   // driving there: the banner shows the way
+    incShown = i.id;
+    const ago = i.age < 60 ? 'just now' : `${Math.round(i.age / 60)} min ago`;
+    const more = open.length > 1 ? `<span class="inc-card__more">+${open.length - 1} more</span>` : '';
+    let state, actions;
+    if (i.status === 'closed') { state = 'The water has gone: road open again.'; actions = `<button class="button-secondary" data-inc="hide">OK</button>`; }
+    else if (i.mine) { state = '<b>You are responding.</b>'; actions = `${nav && dest && dest.id === i.id ? '' : `<button class="button-primary" data-inc="go">${icon('navigation')}Navigate</button>`}<button class="button-secondary" data-inc="release">Release</button>`; }
+    else if (i.status === 'assigned') { state = `<b>${esc(i.unit)}</b> is responding.`; actions = `<button class="button-secondary" data-inc="show">${icon('map')}Show</button>`; }
+    else { state = 'No fire crew responding yet.'; actions = `<button class="button-primary" data-inc="respond">${icon('siren')}Respond</button><button class="button-secondary" data-inc="show">${icon('map')}Show</button>`; }
+    el.className = `inc-card ${i.status === 'closed' ? 'is-closed' : ''} ${nav ? 'with-nav' : ''}`;
+    el.innerHTML = `<div class="inc-card__icon">${icon('waves')}</div>
+      <div class="inc-card__text"><div class="inc-card__title">${i.status === 'closed' ? 'Flood cleared' : 'Flood alert'} · ${esc(i.place)} ${more}</div>
+        <div class="inc-card__sub"><span class="num">${Math.round(i.depth)} cm</span> of water · ${esc(i.source || 'water sensor')} · ${ago}</div>
+        <div class="inc-card__state">${state}</div>
+        <div class="inc-card__actions">${actions}</div></div>`;
+    el.hidden = false;
+    paint();
+    el.querySelectorAll('[data-inc]').forEach((b) => b.onclick = () => incAction(b.dataset.inc, i));
+  }
+  async function incAction(what, i) {
+    const post = (path) => fetch(`${LR.bus.API}/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: session.token, id: i.id }) });
+    if (what === 'show') { map.setView([i.lat, i.lng], 15); return; }
+    if (what === 'hide') { incShown = null; document.getElementById('e-inc').hidden = true; return; }
+    if (what === 'release') { await post('incident/release').catch(() => {}); toast('Incident released'); await pollIncidents(); return; }
+    if (what === 'respond') {
+      const res = await post('incident/respond').catch(() => null);
+      const out = res ? await res.json().catch(() => ({})) : {};
+      if (!res || !res.ok) { toast(out.error || 'Could not take the incident'); await pollIncidents(); return; }
+      i.mine = true; i.status = 'assigned'; i.unit = session.id;
+      toast(`${session.id} responding to ${i.place}`);
+    }
+    // respond / navigate: emergency route to the flood (a fire engine can drive through up to 45 cm)
+    if (nav) stopNav(true);
+    await planTo({ id: i.id, name: `Flood · ${i.place}`, area: `${Math.round(i.depth)} cm of water`, p: [i.lat, i.lng] });
+    if (routes.length) startNav();
+    renderIncident();
+  }
+
   // ---------- obstructions ----------
   function reportObstruction(latlng) {
     const o = { id: `OBS-${Date.now() % 100000}`, type: 'debris', label: 'Road obstructed (crew report)', lat: latlng.lat, lng: latlng.lng, source: `Crew ${session.id}` };

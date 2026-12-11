@@ -330,3 +330,21 @@ svg.lucide { width: 20px; height: 20px; flex: none; }
 .mk-closed { display: inline-flex; gap: 5px; align-items: center; height: 30px; padding: 0 10px 0 6px; border-radius: 999px; background: #DC2626; color: #fff; font: 700 12px var(--font); border: 2px solid #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, .4); white-space: nowrap; }
 .mk-closed svg { width: 16px; height: 16px; }
 .mk-closed--flood { background: #2563EB; }
+
+/* flood incident card (fire crews) */
+.inc-card { position: absolute; z-index: 12; left: 12px; right: 12px; top: calc(max(12px, env(safe-area-inset-top)) + 60px); display: flex; gap: 12px; padding: 12px 14px; border-radius: 16px; background: #1E293B; color: #F8FAFC; border: 2px solid #3B82F6; box-shadow: 0 10px 28px rgba(0, 0, 0, .45); }
+.inc-card[hidden] { display: none; }
+.inc-card.is-closed { border-color: #22C55E; }
+.inc-card__icon { flex: none; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: #2563EB; color: #fff; animation: inc-pulse 1.6s ease-out infinite; }
+.inc-card.is-closed .inc-card__icon { background: #16A34A; animation: none; }
+.inc-card__icon svg { width: 22px; height: 22px; }
+.inc-card__text { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.inc-card__title { font: 700 15px var(--font); }
+.inc-card__more { font: 600 12px var(--font); color: #93C5FD; margin-left: 4px; }
+.inc-card__sub, .inc-card__state { font-size: 13px; color: #CBD5E1; }
+.inc-card__actions { display: flex; gap: 8px; margin-top: 6px; }
+.inc-card__actions > * { flex: 1; min-height: 40px; display: inline-flex; gap: 6px; align-items: center; justify-content: center; }
+.inc-card__actions svg { width: 16px; height: 16px; }
+@keyframes inc-pulse { 0% { box-shadow: 0 0 0 0 rgba(59, 130, 246, .6); } 100% { box-shadow: 0 0 0 14px rgba(59, 130, 246, 0); } }
+@media (prefers-reduced-motion: reduce) { .inc-card__icon { animation: none; } }
+.inc-card.with-nav { top: calc(max(12px, env(safe-area-inset-top)) + 170px); }
