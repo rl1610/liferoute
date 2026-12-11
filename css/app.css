@@ -325,3 +325,8 @@ svg.lucide { width: 20px; height: 20px; flex: none; }
 .sensor-sim__row { display: flex; gap: 8px; align-items: center; }
 .sensor-sim__row input { flex: 1; }
 .sensor-sim .button-secondary { min-height: 40px; }
+
+/* problems on the road: closed (red) / flooded (blue) */
+.mk-closed { display: inline-flex; gap: 5px; align-items: center; height: 30px; padding: 0 10px 0 6px; border-radius: 999px; background: #DC2626; color: #fff; font: 700 12px var(--font); border: 2px solid #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, .4); white-space: nowrap; }
+.mk-closed svg { width: 16px; height: 16px; }
+.mk-closed--flood { background: #2563EB; }

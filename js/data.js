@@ -66,7 +66,6 @@ LR.data = {
   obstructions: [
     { id: 'OBS-1', type: 'accident', label: 'Collision blocking 2 lanes', lat: -20.1775, lng: 57.4962, source: 'CAM-03 (AI)' },
     { id: 'OBS-2', type: 'roadworks', label: 'Roadworks · lane closed', lat: -20.2270, lng: 57.4655, source: 'Road Development Authority' },
-    { id: 'OBS-3', type: 'flooding', label: 'Flooded road', lat: -20.2905, lng: 57.4990, source: 'Crew report' },
   ],
 
   // Demo emergency vehicles (credentials are for the prototype only)
